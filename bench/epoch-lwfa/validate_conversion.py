@@ -503,6 +503,9 @@ def main():
     if len(cmp.fails) > 50:
         print(f"  ... {len(cmp.fails) - 50} more")
     print("VALIDATION PASSED" if not cmp.fails else "VALIDATION FAILED")
+    # self-reported peak RSS (image has no /usr/bin/time; callers grep this)
+    import resource
+    print(f"maxrss_kb={resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}")
     return 0 if not cmp.fails else 1
 
 

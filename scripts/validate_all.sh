@@ -38,8 +38,8 @@ mapfile -t files < <(find "$DATA" -maxdepth 1 -name "$PAT" | sort)
 peak=0; nfail=0
 for f in "${files[@]}"; do
     t0=$(date +%s)
-    out=$(apptainer exec "$CONT" /usr/bin/time -f 'maxrss_kb=%M' \
-            python3 "$V" "$f" --series "$SERIES" ${DUMP:+--sdfdump "$DUMP"} 2>&1)
+    out=$(apptainer exec "$CONT" python3 "$V" "$f" \
+            --series "$SERIES" ${DUMP:+--sdfdump "$DUMP"} 2>&1)
     rc=$?
     line=$(grep -E '[0-9]+ comparisons passed' <<<"$out" | tail -1)
     rss=$(grep -oE 'maxrss_kb=[0-9]+' <<<"$out" | tail -1 | cut -d= -f2); rss=${rss:-0}
