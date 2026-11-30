@@ -28,6 +28,11 @@ import sys
 
 import numpy as np
 
+# A 90-iteration BP5 series is far too much metadata to parse eagerly (it
+# OOM-killed a validation step on Orion); we open one iteration at a time,
+# so lazy parsing costs nothing. Must be set BEFORE openpmd_api is imported.
+os.environ.setdefault("OPENPMD_DEFER_ITERATION_PARSING", "1")
+
 try:
     import sdfr
 except ImportError:
