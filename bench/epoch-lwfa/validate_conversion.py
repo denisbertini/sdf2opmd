@@ -285,6 +285,12 @@ def validate_file(sdf_path, series, cmp, dump=None):
         cmp.fails.append(f"{tag}: step {step} absent from series")
         return
     it = series.iterations[step]
+    # With OPENPMD_DEFER_ITERATION_PARSING=1 (set at import above) this is a
+    # lazy placeholder: .time/.dt/records read as empty defaults until opened.
+    # Eager parsing OOM-kills on a 90-iteration series, so opening per-
+    # iteration here is the correct - and memory-bounded - path.
+    if hasattr(it, "open"):
+        it.open()
     cmp.n_ok += 0  # label helper below
 
     def scal(name, x, y):
