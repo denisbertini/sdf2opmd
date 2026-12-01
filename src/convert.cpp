@@ -545,6 +545,7 @@ convertFile(Series & series, SdfFile & file, std::string const & path,
         try
         {
             MeshGeom const geom = readMeshGeom(file, grid);
+            it.setAttribute("sdf_axis_grid", trim(grid->id));
             std::vector<std::string> labels;
             for (auto const & ax : geom.axes)
                 labels.push_back(ax.label);

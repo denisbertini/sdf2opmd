@@ -438,8 +438,30 @@ def validate_file(sdf_path, series, cmp, dump=None):
             cmp.eq_values(f"step {step} grid '{gid}' axis {lbl}", axis,
                           rec.get_attribute(f"sdf_axis_{lbl}"))
     for bid in sorted(grids - set(mesh_grid.values())):
-        cmp.skip(f"step {step} grid '{bid}' axes",
-                 "no converted field lives on it")
+        # no field references this grid. On mesh-less iterations the
+        # converter stamps the axes of ITS chosen grid on the iteration
+        # itself; bit-check those when this block is that grid.
+        blk = ids.get(bid)
+        stamped_grid = (str(it.get_attribute("sdf_axis_grid"))
+                        if it.contains_attribute("sdf_axis_grid")
+                        else None)
+        attributed = (bid == stamped_grid if stamped_grid is not None
+                      else bid in ("grid", "general_grid"))
+        labels = ([str(s) for s in it.get_attribute("sdf_axis_labels")]
+                  if it.contains_attribute("sdf_axis_labels") else [])
+        if blk is None or not attributed or not labels:
+            cmp.skip(f"step {step} grid '{bid}' axes",
+                     "no converted field lives on it")
+            continue
+        try:
+            axes = grid_axes(blk, bid, sdf_path, dump)
+        except (RuntimeError, ValueError) as e:
+            cmp.fails.append(f"step {step} grid '{bid}': {e}")
+            continue
+        for lbl, axis in zip(labels, axes):
+            if it.contains_attribute(f"sdf_axis_{lbl}"):
+                cmp.eq_values(f"step {step} iter-grid '{bid}' axis {lbl}",
+                              axis, it.get_attribute(f"sdf_axis_{lbl}"))
 
     # particles: driven by the converter's own sdf_id stamps on datasets
     # (immune to EPOCH's truncated species names and subset duplications),
