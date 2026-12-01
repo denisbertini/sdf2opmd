@@ -22,6 +22,10 @@ import numpy as np
 
 from analysis_core import array_stats, grid_stats, particle_stats
 
+# 90-iteration series: eager metadata parsing OOM-killed steps on Orion.
+# Must be set BEFORE openpmd_api import; iterations are opened one by one.
+os.environ.setdefault("OPENPMD_DEFER_ITERATION_PARSING", "1")
+
 try:
     import openpmd_api as opmd
 except ImportError:  # pragma: no cover
@@ -98,6 +102,8 @@ def main():
     report = {"backend": "openpmd_api", "source": os.path.abspath(args.path),
               "iterations": {}}
     for step, it in series.iterations.items():
+        if hasattr(it, "open"):
+            it.open()  # deferred parsing: metadata is empty until opened
         entry = {"time": float(it.time), "dt": float(it.dt)
                  if it.contains_attribute("dt") else None,
                  "grid": None, "fields": {}, "species": {}}
