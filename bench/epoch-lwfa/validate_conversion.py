@@ -445,16 +445,38 @@ def validate_file(sdf_path, series, cmp, dump=None):
                     continue
                 claimed_parts.add(bid)
                 n = int(list(rc.shape)[0])
-                arr = read_block(blk, bid, "particle")
+                if rc.contains_attribute("sdf_point_axis"):
+                    # position from the point-mesh block's axis arrays
+                    axis = int(rc.get_attribute("sdf_point_axis"))
+                    axes = list(blk.data)
+                    if axis >= len(axes):
+                        cmp.fails.append(
+                            f"step {step} particle {sp}/{bid}: axis {axis} "
+                            "not present in point mesh")
+                        continue
+                    arr = np.asarray(axes[axis])
+                else:
+                    arr = read_block(blk, bid, "particle")
                 if arr is None:
                     continue
                 futures.append((f"step {step} particle {sp}/{bid}", arr,
                                 rc.load_chunk([0], [n])))
     for bid in sorted(ids):
-        if re.match(r"^(x|y|z|px|py|pz|w|id)_.+$", bid) \
+        if re.match(r"^(x|y|z|px|py|pz|w|weight|vx|vy|vz|id|"
+                    r"temperature_[a-z]+)[_/].+$", str(bid)) \
                 and bid not in claimed_parts:
             cmp.fails.append(f"step {step}: SDF particle block '{bid}' was "
                              "not converted")
+        # real-valued point meshes carry particle positions and must have
+        # been emitted as the standard position record (legacy int8 cell-
+        # index meshes carry none and are exempt)
+        blk = ids[bid]
+        if blocktype(blk) == 2:
+            raw = getattr(blk, "_contents", None)
+            dt = int(raw.datatype) if raw is not None else 0
+            if dt in (3, 4) and str(bid) not in claimed_parts:
+                cmp.fails.append(f"step {step}: SDF point mesh '{bid}' "
+                                 "positions were not converted")
 
     series.flush()
     for name, sdf_arr, fut in futures:

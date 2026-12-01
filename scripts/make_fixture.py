@@ -72,6 +72,12 @@ def pad(s, n):
     return b + b" " * (n - len(b))
 
 
+def trunc_id(s):
+    """EPOCH writers memcpy ids into fixed 32-byte fields: long ids come
+    back truncated, and readers must cope with it. Mirror that here."""
+    return s[:IDLEN]
+
+
 def f8(x):
     return struct.pack("<d", x)
 
@@ -270,7 +276,11 @@ def field_value(step, i, j, k):
     return step * 1000.0 + i + 2.0 * j + 3.0 * k
 
 
-def make_3d(step):
+def make_3d(step, fields=True):
+    """Modern EPOCH layout (as found in production dumps): '/' ids, r8
+    point meshes holding the contiguous x/y/z position arrays, weight/,
+    id/ as point variables, uppercase axis labels, and species names long
+    enough that ids hit the 32-char truncation."""
     gx = [0.1 * i for i in range(9)]
     gy = [1.0 + 0.2 * j for j in range(7)]
     gz = [-2.0 + 0.3 * k for k in range(6)]
@@ -283,20 +293,24 @@ def make_3d(step):
         + b"".join(f8(v) for v in gz)
     )
     blocks.append(
-        Block("general_grid", "general mesh", PLAIN_MESH, DT_REAL8, 3,
-              plain_mesh_meta([9, 7, 6]), mesh_data))
-
-    for bid, stagger, off in (("ex", 1, 0), ("ey", 2, 1000), ("bz", 4, 100)):
-        vals = bytearray()
-        # Fortran order: k outer, j, i fastest -- but dims are (8,6,5) cells
-        for k in range(5):
-            for j in range(6):
-                for i in range(8):
-                    vals += f8(field_value(step, i, j, k) + off)
-        blocks.append(
-            Block(bid, bid.upper() + " field", PLAIN_VARIABLE, DT_REAL8, 3,
-                  plain_var_meta([8, 6, 5], "general_grid", "V/m", stagger),
-                  bytes(vals)))
+        Block("grid", "Grid/Grid", PLAIN_MESH, DT_REAL8, 3,
+              plain_mesh_meta([9, 7, 6], labels=("X", "Y", "Z")),
+              mesh_data))
+    if fields:
+        for bid, stagger, off in (("ex", 1, 0), ("ey", 2, 1000),
+                                  ("bz", 4, 100)):
+            vals = bytearray()
+            # Fortran order: k outer, j, i fastest -- dims are (8,6,5)
+            for k in range(5):
+                for j in range(6):
+                    for i in range(8):
+                        vals += f8(field_value(step, i, j, k) + off)
+            blocks.append(
+                Block(bid, f"Electric Field/{bid}"
+                      if bid[0] == "e" else f"Magnetic Field/{bid}",
+                      PLAIN_VARIABLE, DT_REAL8, 3,
+                      plain_var_meta([8, 6, 5], "grid", "V/m", stagger),
+                      bytes(vals)))
 
     blocks.append(Block("dt", "timestep", CONSTANT, DT_REAL8, 0,
                         constant_meta(5e-17 / step, DT_REAL8)))
@@ -306,36 +320,33 @@ def make_3d(step):
                         namevalue_meta(["cfl", "mov_maxfrac"],
                                        [0.95, 0.01], DT_REAL8)))
 
-    # particles: species "el", npart = 103 (odd on purpose)
-    npart = 103
-    grid_idx = []
-    n = 0
-    g = 0
-    while n < npart:
-        c = min(11, npart - n)
-        grid_idx += [g] * c
-        n += c
-        g += 1
-    assert len(grid_idx) == npart
-    blocks.append(
-        Block("grid_el", "grid of electrons", POINT_MESH, DT_INT8, 1,
-              point_mesh_meta(npart, "el"),
-              b"".join(i8(v) for v in grid_idx)))
-
-    def pvar(suffix, fn):
-        vals = b"".join(f8(fn(p)) for p in range(npart))
+    def species(name, npart, base):
+        mname = trunc_id(f"grid/{name}")
+        px = [base + 0.5 * p for p in range(npart)]
+        py = [-0.25 * p for p in range(npart)]
+        pz = [0.125 * p for p in range(npart)]
         blocks.append(
-            Block(f"{suffix}_el", f"electron {suffix}", POINT_VARIABLE,
-                  DT_REAL8, 1,
-                  point_var_meta(npart, "grid_el", "el"), vals))
+            Block(mname, f"Grid/Particles/{name}", POINT_MESH, DT_REAL8, 3,
+                  point_mesh_meta(npart, name, ndims=3),
+                  b"".join(f8(0.5 * p + step) for p in range(npart))
+                  + b"".join(f8(-1.0 * p) for p in range(npart))
+                  + b"".join(f8(p / 8.0) for p in range(npart))))
+        for var, vals, dt, enc in (
+                ("px", px, DT_REAL8, f8), ("py", py, DT_REAL8, f8),
+                ("pz", pz, DT_REAL8, f8),
+                ("weight", [4.0] * npart, DT_REAL8, f8),
+                ("id", list(range(1000 + step * npart,
+                                  1000 + (step + 1) * npart)),
+                 DT_INT8, i8)):
+            blocks.append(
+                Block(trunc_id(f"{var}/{name}"),
+                      f"Particles/{var}/{name}", POINT_VARIABLE, dt, 1,
+                      point_var_meta(npart, mname, name),
+                      b"".join(enc(v) for v in vals)))
 
-    pvar("x", lambda p: 0.5 * p + step)
-    pvar("y", lambda p: -1.0 * p)
-    pvar("z", lambda p: p / 8.0)
-    pvar("px", lambda p: p + 1.0)
-    pvar("py", lambda p: p + 2.0)
-    pvar("pz", lambda p: p + 3.0)
-    pvar("w", lambda p: 4.0)
+    species("electron", 103, 1.0)          # odd count on purpose
+    # species long enough that 'weight/...' ids truncate at 32 chars
+    species("subset_testparticle/electron", 17, -2.0)
     return blocks
 
 
@@ -418,6 +429,10 @@ def main():
     write_sdf(os.path.join(out, "0001.sdf"), 1, 1.5e-15, make_3d(1))
     write_sdf(os.path.join(out, "0002.sdf"), 2, 3.0e-15, make_3d(2),
               with_summary=False)
+    # mesh-less dump: EPOCH field diagnostics off -> grid must survive as
+    # iteration-level audit attributes
+    write_sdf(os.path.join(out, "0004.sdf"), 4, 6.0e-15,
+              make_3d(4, fields=False))
     # single-precision grid + mixed r4/r8 fields (audit dtype guard)
     write_sdf(os.path.join(out, "0003.sdf"), 3, 4.5e-15, make_r4grid(3))
     write_sdf(os.path.join(out, "1001.sdf"), 1001, 0.25, make_2d(1001))

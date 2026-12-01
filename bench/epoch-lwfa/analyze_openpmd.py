@@ -112,8 +112,9 @@ def main():
         it = series.iterations[step]
         if hasattr(it, "open"):
             it.open()  # deferred parsing: metadata is empty until opened
-        entry = {"time": float(it.time), "dt": float(it.dt)
-                 if it.contains_attribute("dt") else None,
+        entry = {"time": float(it.time),
+                 "dt": float(it.get_attribute("sdf_dt"))
+                 if it.contains_attribute("sdf_dt") else None,
                  "grid": None, "fields": {}, "species": {}}
 
         # grid geometry from any mesh (all share the SDF general_grid)
@@ -136,6 +137,18 @@ def main():
                     entry["grid"] = grid_stats(axes)
                 break
 
+        # mesh-less dumps: the converter stamps the exact axes on the
+        # iteration instead (mirrors analyze_sdf's grid handling)
+        if entry["grid"] is None and it.contains_attribute(
+                "sdf_axis_labels"):
+            labels = [str(s) for s in it.get_attribute("sdf_axis_labels")]
+            axes = [np.asarray(it.get_attribute(f"sdf_axis_{lbl}"),
+                               dtype=np.float64)
+                    for lbl in labels
+                    if it.contains_attribute(f"sdf_axis_{lbl}")]
+            if axes:
+                entry["grid"] = grid_stats(axes)
+
         # enqueue all loads, flush once per iteration
         futures = {}
         for f in want_fields:
@@ -157,28 +170,44 @@ def main():
         for sp, e in iterate_particles(it):
             if want_species and sp not in want_species:
                 continue
-            needed = [("position", "x"), ("position", "y"), ("position", "z"),
-                      ("momentum", "x"), ("momentum", "y"), ("momentum", "z"),
-                      ("weighting", scalar)]
-            if not all(r in e and c in e[r] for r, c in needed):
+            # same acceptance rules as analyze_sdf: positions x,y (+z if
+            # 3D) and a weighting are required; momentum is all-or-none so
+            # gamma is computed identically on both sides
+            if "position" not in e or "x" not in e["position"] \
+                    or "y" not in e["position"] \
+                    or "weighting" not in e \
+                    or scalar not in e["weighting"]:
                 print(f"  note: species '{sp}' incomplete, skipped")
                 continue
+            needed = [("position", "x"), ("position", "y")]
+            has_z = "position" in e and "z" in e["position"]
+            if has_z:
+                needed.append(("position", "z"))
+            mom = [("momentum", c) for c in "xyz"]
+            if all(r in e and c in e[r] for r, c in mom):
+                needed += mom
+            else:
+                mom = []
+            needed.append(("weighting", scalar))
             arrays = [load_array(e[r][c]) for r, c in needed]
             ids = None
             if "id" in e and scalar in e["id"]:
                 ids = load_array(e["id"][scalar])
-            species_data[sp] = (arrays, ids)
+            species_data[sp] = (arrays, ids, has_z, len(mom))
 
         series.flush()
 
         for f, (rc, fut) in futures.items():
             entry["fields"][f] = array_stats(np.asarray(fut))
-        for sp, (arrays, ids) in species_data.items():
-            pos = [np.asarray(a) for a in arrays[0:3]]
-            mom = [np.asarray(a) for a in arrays[3:6]]
-            w = np.asarray(arrays[6])
+        for sp, (arrays, ids, has_z, nmom) in species_data.items():
+            npos = 3 if has_z else 2
+            x, y = np.asarray(arrays[0]), np.asarray(arrays[1])
+            z = np.asarray(arrays[2]) if has_z else np.zeros_like(x)
+            mom = [np.asarray(a) for a in arrays[npos:npos + nmom]] \
+                if nmom else None
+            w = np.asarray(arrays[-1])
             entry["species"][sp] = particle_stats(
-                pos, mom, w, np.asarray(ids) if ids is not None else None)
+                [x, y, z], mom, w, np.asarray(ids) if ids is not None else None)
 
         report["iterations"][str(step)] = entry
         print(f"step {step}: t={entry['time']:.6e} "

@@ -6,6 +6,11 @@ JSON report of deterministic per-iteration statistics (grid geometry,
 field stats, particle distributions per species) directly comparable with
 analyze_openpmd.py output.
 
+Real EPOCH ids (SDF_C >= 1.3) use '/' separators and keep particle
+positions inside the point-mesh block ('grid/electron': x, y, z axis
+arrays), momenta as 'px/electron', weights as 'weight/electron'; pre-1.3
+files use '_' separators and plain point variables. Both are handled.
+
 usage:
     analyze_sdf.py SDF_DIR -o stats_sdf.json [--pattern 'normal_*.sdf']
                      [--fields rho,ex,ey,bz] [--species electron,electront]
@@ -29,16 +34,87 @@ try:
 except ImportError:  # pragma: no cover
     sys.exit("the 'sdfr' module is required: pip install sdfr")
 
-PARTICLE_VARS = {"x", "y", "z", "px", "py", "pz", "w", "id"}
+# trailing-separator form: 'px/electron' or legacy 'px_electron'
+VAR_RE = re.compile(
+    r"^(?P<var>px|py|pz|vx|vy|vz|weight|w|x|y|z|id|temperature_[a-z]+)"
+    r"[_/](?P<sp>.+)$")
+
+# canonical variable aliases, matching the converter's particleTarget()
+VAR_ALIAS = {"weight": "w"}
 
 
-def discover_species(id_dict):
+def normalize(name):
+    return re.sub(r"[^0-9a-zA-Z]", "_", name)
+
+
+def block_class(b):
+    return type(b).__name__
+
+
+def discover_species(ids, meshes):
+    """species -> {var: id}, grouped by the sanitizer-normalized species
+    name (same naming the converter gives openPMD particle groups).
+    Point-mesh species ids win as group keys: they are untruncated, while
+    variable ids are cut at 32 chars and may only carry a prefix."""
     species = {}
-    for bid in id_dict:
-        m = re.match(r"^(?P<var>\w+)_(?P<sp>[a-zA-Z]\w*)$", bid)
-        if m and m.group("var") in PARTICLE_VARS:
-            species.setdefault(m.group("sp"), set()).add(m.group("var"))
-    return {sp: vs for sp, vs in species.items() if {"x", "w"} <= vs}
+
+    def group_for(rest_norm):
+        for g in meshes:
+            if g == rest_norm or g.startswith(rest_norm):
+                return g
+        return rest_norm
+
+    for bid in ids:
+        m = VAR_RE.match(str(bid))
+        if not m:
+            continue
+        var = VAR_ALIAS.get(m.group("var"), m.group("var"))
+        key = normalize(m.group("sp"))
+        if str(bid)[m.end("var")] == "/":
+            key = group_for(key)
+        species.setdefault(key, {})[var] = bid
+    return species
+
+
+def find_grid_mesh(ids):
+    """The general_grid PLAIN_MESH block, preferring EPOCH's modern id."""
+    best = None
+    for bid, blk in ids.items():
+        if block_class(blk) != "BlockPlainMesh":
+            continue
+        bid = str(bid)
+        if bid in ("grid", "general_grid"):
+            return blk
+        if best is None and not bid.endswith("_mid"):
+            best = blk
+    return best
+
+
+def find_species_meshes(ids):
+    """normalized species name -> POINT_MESH block (holds x,y,z arrays)."""
+    out = {}
+    for blk in ids.values():
+        if block_class(blk) != "BlockPointMesh":
+            continue
+        sp = getattr(blk, "species_id", None)
+        if sp is not None:
+            out[normalize(sp)] = blk
+    return out
+
+
+def positions_from_mesh(mesh):
+    """Real-valued point meshes store the three position axes contiguously;
+    legacy int8 meshes (cell indices) carry no positions."""
+    if block_class(mesh) != "BlockPointMesh":
+        return None
+    raw = getattr(mesh, "_contents", None)
+    dt = int(raw.datatype) if raw is not None else -1
+    if dt not in (3, 4):  # SDF real4/real8
+        return None
+    axes = [np.asarray(a, dtype=np.float64) for a in mesh.data]
+    if len(axes) == 2:  # 2D deck: same zeros-z rule as the openPMD side
+        axes.append(np.zeros_like(axes[0]))
+    return axes if len(axes) == 3 else None
 
 
 def main():
@@ -72,31 +148,44 @@ def main():
         entry = {"time": float(f.Header["time"]), "dt": None, "grid": None,
                  "fields": {}, "species": {}}
 
-        grid = ids.get("general_grid")
+        grid = find_grid_mesh(ids)
         if grid is not None:
-            axes = [np.asarray(a, dtype=np.float64) for a in grid.data]
-            entry["grid"] = grid_stats(axes)
+            entry["grid"] = grid_stats(list(grid.data))
 
         for fld in want_fields:
             if fld in ids:
                 entry["fields"][fld] = array_stats(ids[fld].data)
 
-        if "dt" in ids:
-            entry["dt"] = float(np.asarray(ids["dt"].data).ravel()[0])
+        dtblk = ids.get("dt")
+        if dtblk is not None and block_class(dtblk) == "BlockConstant":
+            entry["dt"] = float(np.asarray(dtblk.data).ravel()[0])
 
-        species = discover_species(ids)
+        meshes = find_species_meshes(ids)
+        species = discover_species(ids, meshes)
         for sp in sorted(species):
             if want_species and sp not in want_species:
                 continue
             vs = species[sp]
 
             def var(v):
-                return np.asarray(ids[f"{v}_{sp}"].data)
+                return np.asarray(ids[vs[v]].data)
 
+            pos = None
+            mesh = meshes.get(sp)
+            if mesh is not None:
+                pos = positions_from_mesh(mesh)
+            if pos is None and "x" in vs and "y" in vs:
+                # legacy x/y/z point variables (pre-1.3 style)
+                pos = [var("x"), var("y"),
+                       var("z") if "z" in vs else np.zeros_like(var("x"))]
+            if pos is None:
+                print(f"  note: species '{sp}' has no positions, skipped")
+                continue
+            mom = [var(v) for v in ("px", "py", "pz")] \
+                if {"px", "py", "pz"} <= set(vs) else None
             entry["species"][sp] = particle_stats(
-                [var("x"), var("y"), var("z")],
-                [var("px"), var("py"), var("pz")] if "px" in vs else None,
-                var("w"), var("id") if "id" in vs else None)
+                pos, mom, var("w"),
+                var("id") if "id" in vs else None)
 
         if str(step) in report["iterations"]:
             sys.exit(f"duplicate step {step} across files "

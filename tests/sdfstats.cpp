@@ -21,6 +21,7 @@
 
 #include <glob.h>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -256,6 +257,12 @@ findVar(SpeciesData const & sp, std::string const & var)
     for (sdf_block_t * b : sp.vars)
     {
         std::string const id = b->id ? b->id : "";
+        // modern EPOCH ids: '<var>/<species...>' (species part may be
+        // truncated at 32 chars, so match only the var prefix)
+        if (id.size() > var.size() + 1 && id[var.size()] == '/' &&
+            id.compare(0, var.size(), var) == 0)
+            return b;
+        // pre-1.3 ids: '<var>_<species>'
         if (id.size() > suf.size() &&
             id.compare(id.size() - suf.size(), suf.size(), suf) == 0 &&
             id.compare(0, id.size() - suf.size(), var) == 0)
@@ -264,15 +271,52 @@ findVar(SpeciesData const & sp, std::string const & var)
     return nullptr;
 }
 
+std::string
+sanitizeKey(std::string const & s)
+{
+    std::string out = s;
+    for (char & c : out)
+        if (!std::isalnum(static_cast<unsigned char>(c)))
+            c = '_';
+    return out;
+}
+
 void
 speciesJson(std::ostringstream & j, SdfFile & f, SpeciesData const & sp,
             int64_t chunk)
 {
     auto grab = [&](std::string const & var) { return findVar(sp, var); };
     sdf_block_t *bx = grab("x"), *by = grab("y"), *bz = grab("z"),
-                *bw = grab("w");
+                *bw = grab("weight");
+    if (!bw)
+        bw = grab("w"); // 'weight/electron' in modern files, 'w_..' legacy
+    // EPOCH >= 1.3 stores the positions as three contiguous axis arrays
+    // inside the point mesh block; expose each axis as a synthetic
+    // metadata-only block so readPointSlab streams it like a variable.
+    std::unique_ptr<sdf_block_t[]> meshAxes;
+    if ((!bx || !by || !bz) && sp.mesh &&
+        (sp.mesh->datatype == SDF_DATATYPE_REAL8 ||
+         sp.mesh->datatype == SDF_DATATYPE_REAL4))
+    {
+        int64_t const ts = sp.mesh->datatype == SDF_DATATYPE_REAL4 ? 4 : 8;
+        int64_t elemOff = 0;
+        meshAxes.reset(new sdf_block_t[3]);
+        sdf_block_t ** dst[3] = {&bx, &by, &bz};
+        for (int d = 0; d < sp.mesh->ndims && d < 3; ++d)
+        {
+            sdf_block_t & v = meshAxes[d];
+            v = *sp.mesh; // shallow copy: only data_location/nelements used
+            v.data_location += elemOff * ts;
+            v.nelements = sp.mesh->dims[d];
+            elemOff += sp.mesh->dims[d];
+            *dst[d] = &v;
+        }
+    }
     if (!bx || !by || !bz || !bw)
-        return; // analyze_sdf requires position+weight as well
+    {
+        j << "{}"; // analyze_sdf skips species without positions, too
+        return;
+    }
     sdf_block_t *bpx = grab("px"), *bpy = grab("py"), *bpz = grab("pz"),
                 *bid = grab("id");
     bool const mom = bpx && bpy && bpz;
@@ -444,9 +488,22 @@ main(int argc, char ** argv)
               << ", \"dt\": " << (map.hasDt ? num(map.dt) : "null")
               << ", \"grid\": ";
             sdf_block_t * g = nullptr;
+            int gScore = -1;
             for (sdf_block_t * m : map.meshes)
-                if (std::strcmp(m->id ? m->id : "", "general_grid") == 0)
+            {
+                std::string const mid = m->id ? m->id : "";
+                int score = (mid == "grid")             ? 2
+                            : (mid == "general_grid")   ? 1
+                            : (mid.size() >= 4 &&
+                               mid.compare(mid.size() - 4, 4, "_mid") == 0)
+                                ? -1
+                                : 0;
+                if (score > gScore)
+                {
+                    gScore = score;
                     g = m;
+                }
+            }
             gridJson(j, f, g);
             j << ", \"fields\": {";
             bool first = true;
@@ -467,7 +524,8 @@ main(int argc, char ** argv)
             std::sort(names.begin(), names.end());
             for (auto const & name : names)
             {
-                j << (first ? "" : ", ") << "\"" << name << "\": ";
+                j << (first ? "" : ", ") << "\"" << sanitizeKey(name)
+                  << "\": ";
                 first = false;
                 speciesJson(j, f, map.species.at(name), a.chunk);
             }

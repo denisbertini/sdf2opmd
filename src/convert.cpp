@@ -347,7 +347,13 @@ convertFile(Series & series, SdfFile & file, std::string const & path,
     it.setTime(file.time());
     it.setTimeUnitSI(1.0); // EPOCH writes SI time
     if (map.hasDt)
+    {
         it.setDt(map.dt);
+        /* Audit stamp: openPMD backends materialise a default dt=1.0
+         * attribute even when none was set, so the analyzers need to tell
+         * a real SDF dt from the backend default. */
+        it.setAttribute("sdf_dt", map.dt);
+    }
     it.setAttribute("sdf_source", path);
 
     for (auto const & mv : map.constants)
@@ -523,6 +529,46 @@ convertFile(Series & series, SdfFile & file, std::string const & path,
     }
     timings.meta += tf - t0;
 
+    /* Field-free dumps (EPOCH toggling field diagnostics) leave no mesh
+     * for openPMD to carry the general_grid on, so stamp the exact axis
+     * arrays on the iteration itself; the analyzers and validators rebuild
+     * grid geometry from these. */
+    if (recInit.empty() && !map.meshes.empty())
+    {
+        sdf_block_t * grid = nullptr;
+        for (auto * m : map.meshes)
+        {
+            std::string const mid = trim(m->id);
+            if (!grid || mid == "grid" || mid == "general_grid")
+                grid = m;
+        }
+        try
+        {
+            MeshGeom const geom = readMeshGeom(file, grid);
+            std::vector<std::string> labels;
+            for (auto const & ax : geom.axes)
+                labels.push_back(ax.label);
+            it.setAttribute("sdf_axis_labels", labels);
+            for (auto const & ax : geom.axes)
+            {
+                std::string const key = "sdf_axis_" + ax.label;
+                if (!ax.nodes_f4.empty())
+                    it.setAttribute(key, ax.nodes_f4);
+                else if (!ax.nodes_i8.empty())
+                    it.setAttribute(key, ax.nodes_i8);
+                else
+                    it.setAttribute(key, ax.nodes);
+            }
+        }
+        catch (std::exception const & exc)
+        {
+            if (rank == 0)
+                std::printf("  note: no grid metadata on mesh-less "
+                            "iteration: %s\n",
+                    exc.what());
+        }
+    }
+
     {
         auto const t = now();
         series.flush();
@@ -600,6 +646,71 @@ convertFile(Series & series, SdfFile & file, std::string const & path,
                 }
             });
             rc.setAttribute("sdf_id", trim(v->id));
+        }
+
+        /* Positions: EPOCH keeps the per-species x/y/z in the point mesh
+         * block itself - three contiguous axis arrays (dims = nx,ny,nz,
+         * all equal to the particle count) - never as point variables.
+         * Emit the standard openPMD position record from them. */
+        if (sd.mesh && (sd.mesh->datatype == SDF_DATATYPE_REAL8
+                          || sd.mesh->datatype == SDF_DATATYPE_REAL4))
+        {
+            sdf_block_t const * mb = sd.mesh;
+            bool ok = mb->ndims >= 1 && mb->ndims <= 3 && npart > 0;
+            for (int d = 0; d < mb->ndims && ok; ++d)
+                ok = mb->dims[d] == npart;
+            if (!ok && rank == 0)
+                std::printf("  note: species '%s': point mesh '%s' dims do "
+                            "not match the particle count; positions "
+                            "skipped\n",
+                    species.c_str(), trim(mb->id).c_str());
+            if (ok)
+            {
+                // element offset of axis d within the mesh data region;
+                // type_size is not populated for metadata-only reads, so
+                // the byte offset comes from the dispatched sizeof(T)
+                int64_t elemOff = 0;
+                char const * comps[3] = {"x", "y", "z"};
+                for (int d = 0; d < mb->ndims; ++d)
+                {
+                    auto const elemOffAt = elemOff;
+                    RecordComponent & prc = e["position"][comps[d]];
+                    if (!unitDone.count("position"))
+                    {
+                        std::map<UnitDimension, double> ud;
+                        if (particleUnitDimension("position", ud))
+                            e["position"].setUnitDimension(ud);
+                        e["position"].setUnitSI(1.0); // EPOCH data is SI
+                        unitDone.insert("position");
+                    }
+                    withDtype(mb->datatype, [&]<typename T>() {
+                        prc.resetDataset(Dataset(
+                            determineDatatype<T>(), Extent{uint64_t(npart)}));
+                        sdf_block_t view = *mb; // shallow: readPointSlab
+                                                // uses data_location only
+                        view.data_location += elemOffAt * static_cast<int64_t>(sizeof(T));
+                        auto const tr = now();
+                        auto buf = readPointSlab<T>(
+                            file, view, slab.start, slab.count);
+                        timings.read += now() - tr;
+                        if (slab.count > 0)
+                        {
+                            prc.storeChunk(std::move(buf),
+                                Offset{uint64_t(slab.start)},
+                                Extent{uint64_t(slab.count)});
+                        }
+                    });
+                    prc.setAttribute("sdf_id", trim(mb->id));
+                    prc.setAttribute("sdf_point_axis", d);
+                    elemOff += mb->dims[d];
+                }
+            }
+        }
+        else if (sd.mesh && rank == 0)
+        {
+            std::printf("  note: species '%s': unsupported point mesh "
+                        "datatype %d; positions skipped\n",
+                species.c_str(), int(sd.mesh->datatype));
         }
 
         auto const t = now();

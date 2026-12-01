@@ -71,12 +71,24 @@ PartTarget
 particleTarget(std::string const & varId, std::string const & species)
 {
     std::string base = varId;
-    std::string const suffix = "_" + species;
-    if (base.size() > suffix.size()
-        && base.compare(base.size() - suffix.size(), suffix.size(), suffix)
-            == 0)
+    /* EPOCH ids are species-suffixed with either separator: modern files
+     * use 'px/electron', pre-1.3 files 'px_electron'. With '/', the base is
+     * everything before the first '/': ids are limited to 32 chars, so a
+     * species-suffix comparison against the (untruncated) material id
+     * would miss, e.g. 'weight/subset_testparticle/elect'. */
+    auto const slash = base.find('/');
+    if (slash != std::string::npos)
+        base = base.substr(0, slash);
+    else
     {
-        base.erase(base.size() - suffix.size());
+        std::string const suffix = "_" + species;
+        if (base.size() > suffix.size()
+            && base.compare(base.size() - suffix.size(), suffix.size(),
+                   suffix)
+                   == 0)
+        {
+            base.erase(base.size() - suffix.size());
+        }
     }
 
     if (base == "x" || base == "y" || base == "z")
@@ -85,7 +97,7 @@ particleTarget(std::string const & varId, std::string const & species)
         return {"momentum", std::string(1, base[1])};
     if (base == "vx" || base == "vy" || base == "vz")
         return {"velocity", std::string(1, base[1])};
-    if (base == "w")
+    if (base == "w" || base == "weight") // 'weight/electron' in EPOCH >= 1.3
         return {"weighting", ""};
 
     return {sanitize(base), ""};
