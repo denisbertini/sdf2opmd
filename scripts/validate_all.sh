@@ -18,7 +18,7 @@
 #SBATCH --error=sdfvalid_%j.err
 set -uo pipefail
 
-export CONT=${CONT:-/lustre/rz/dbertini2/mpiio_evolve/container/plasma_pp.sif}
+export CONT=${CONT:-/lustre/rz/dbertini/io-tests/containers/rlx9_ompi_ucx.sif}
 export APPTAINER_BINDPATH=${APPTAINER_BINDPATH:-/lustre/rz}
 export APPTAINER_CONFIGDIR=/tmp/$USER
 export OMPI_MCA_io=romio341
