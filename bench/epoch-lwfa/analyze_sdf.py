@@ -102,16 +102,25 @@ def find_species_meshes(ids):
     return out
 
 
-def positions_from_mesh(mesh):
+def positions_from_mesh(mesh, path):
     """Real-valued point meshes store the three position axes contiguously;
-    legacy int8 meshes (cell indices) carry no positions."""
+    legacy int8 meshes (cell indices) carry no positions. Sliced via
+    numpy.fromfile: sdfr's own point-mesh materialisation uses int32
+    buffer offsets and overflows beyond 2 GiB (real EPOCH species)."""
     if block_class(mesh) != "BlockPointMesh":
         return None
     raw = getattr(mesh, "_contents", None)
     dt = int(raw.datatype) if raw is not None else -1
     if dt not in (3, 4):  # SDF real4/real8
         return None
-    axes = [np.asarray(a, dtype=np.float64) for a in mesh.data]
+    np_dt = {3: np.dtype("<f4"), 4: np.dtype("<f8")}[dt]
+    dims = [int(d) for d in mesh.dims][:int(raw.ndims)]
+    off = int(raw.data_location)
+    axes = []
+    for n in dims:
+        axes.append(np.fromfile(path, dtype=np_dt, count=n, offset=off))
+        off += n * np_dt.itemsize
+    axes = [np.asarray(a, dtype=np.float64) for a in axes]
     if len(axes) == 2:  # 2D deck: same zeros-z rule as the openPMD side
         axes.append(np.zeros_like(axes[0]))
     return axes if len(axes) == 3 else None
@@ -173,7 +182,7 @@ def main():
             pos = None
             mesh = meshes.get(sp)
             if mesh is not None:
-                pos = positions_from_mesh(mesh)
+                pos = positions_from_mesh(mesh, fname)
             if pos is None and "x" in vs and "y" in vs:
                 # legacy x/y/z point variables (pre-1.3 style)
                 pos = [var("x"), var("y"),

@@ -46,6 +46,24 @@ SCALAR = opmd.Record_Component.SCALAR
 SDF_NP = {1: "<i4", 2: "<i8", 3: "<f4", 4: "<f8", 6: "|S1", 7: "|i1"}
 
 
+def mesh_axis_array(blk, axis, sdf_path):
+    """One position axis of a point mesh, sliced straight from the file.
+    sdfr materialises point-mesh data with int32 buffer offsets, which
+    overflows for EPOCH-sized species (data beyond 2 GiB); numpy's
+    fromfile offset is 64-bit, and Python int arithmetic keeps it exact."""
+    raw = getattr(blk, "_contents", None)
+    dt = int(raw.datatype) if raw is not None else -1
+    if dt not in (3, 4):
+        return None
+    dims = [int(d) for d in blk.dims]
+    if axis >= len(dims):
+        return None
+    ts = np.dtype(SDF_NP[dt]).itemsize
+    off = int(raw.data_location) + sum(dims[:axis]) * ts
+    return np.fromfile(sdf_path, dtype=SDF_NP[dt], count=dims[axis],
+                       offset=off)
+
+
 def _sdfdump_argv(cand):
     """Resolve a candidate into an argv prefix, or None. Accepts a plain
     binary path, or a command that gets there (e.g. when the helper's MPI
@@ -446,15 +464,15 @@ def validate_file(sdf_path, series, cmp, dump=None):
                 claimed_parts.add(bid)
                 n = int(list(rc.shape)[0])
                 if rc.contains_attribute("sdf_point_axis"):
-                    # position from the point-mesh block's axis arrays
+                    # position axis, sliced raw (sdfr .data overflows int32
+                    # buffer offsets for EPOCH-sized species)
                     axis = int(rc.get_attribute("sdf_point_axis"))
-                    axes = list(blk.data)
-                    if axis >= len(axes):
+                    arr = mesh_axis_array(blk, axis, sdf_path)
+                    if arr is None:
                         cmp.fails.append(
                             f"step {step} particle {sp}/{bid}: axis {axis} "
                             "not present in point mesh")
                         continue
-                    arr = np.asarray(axes[axis])
                 else:
                     arr = read_block(blk, bid, "particle")
                 if arr is None:
