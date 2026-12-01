@@ -34,8 +34,8 @@ for set in normal test; do
   "$PY" analyze_sdf.py "$WORK/sdf" --pattern "${set}_*.sdf" \
       -o "$WORK/stats_sdf_${set}.json"
   "$PY" analyze_openpmd.py "$WORK/$set" -o "$WORK/stats_opmd_${set}.json"
-  "$PY" compare_analysis.py "$WORK/stats_sdf_${set}.json" \
-      "$WORK/stats_opmd_${set}.json"
+  "$PY" compare_analysis.py --sdf "$WORK/stats_sdf_${set}.json" \
+      --opmd "$WORK/stats_opmd_${set}.json"
 done
 
 echo "SMOKE PASS"

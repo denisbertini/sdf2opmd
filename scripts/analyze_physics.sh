@@ -17,6 +17,9 @@
 #
 #   sbatch scripts/analyze_physics.sh
 #   sbatch --export=ALL,FIELDS='ex,ey,ez,bx,by,bz' scripts/analyze_physics.sh
+#   sbatch --nodes=2 --tasks-per-node=8 scripts/analyze_physics.sh   # sharded:
+#     TASKS auto = SLURM_NTASKS; each task analyzes files/i and iterations/i,
+#     partial JSONs are merged by the comparator. Scale with nodes, not RAM.
 #SBATCH --job-name=sdfphys
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -41,22 +44,55 @@ SERIES=${SERIES:-$A/../opmd}
 OUT=${OUT:-$A/../physics}
 FIELDS=${FIELDS:-'ex,ey,ez,bx,by,bz,rho'}   # absent ones are skipped, noted
 RTOL=${RTOL:-1e-12}
+TASKS=${TASKS:-${SLURM_NTASKS:-1}}
+SDFREADER=${SDFREADER:-sdfr}       # sdfr | sdfstats (MPI-IO, no whole-file RAM)
 B=$A/bench/epoch-lwfa
 
 mkdir -p "$OUT"
 apptainer exec "$CONT" true || { echo "container unusable" >&2; exit 1; }
 
-echo "== analysis on ORIGINAL SDF (sdfr, all species discovered) =="
-apptainer exec "$CONT" python3 "$B/analyze_sdf.py" "$DATA" \
-    --pattern "$PAT" --fields "$FIELDS" -o "$OUT/stats_sdf.json" || exit 1
+# one analysis stage, sharded TASKS ways over the allocation's tasks
+run_stage() {                      # $1=py script  $2=input dir/series  $3=prefix
+    local tag=$1 src=$2 pre=$3
+    local -a extra=()
+    [[ $tag == analyze_sdf.py ]] && extra=(--pattern "$PAT")
+    if (( TASKS > 1 )); then
+        rm -f "$OUT/${pre}"_*.json
+        srun --label \
+            env A="$A" CONT="$CONT" PAT="$PAT" FIELDS="$FIELDS" SRC="$src" \
+            TAG="$tag" SH="$TASKS" PRE="$pre" OD="$OUT" bash -c '
+                set -f   # no globbing: PAT may contain [chars]
+                apptainer exec "$CONT" python3 "$A/bench/epoch-lwfa/$TAG" "$SRC" \
+                    ${PAT:+$([[ $TAG == analyze_sdf.py ]] && printf " --pattern %s" \
+                        "\"$PAT\"")} --fields "$FIELDS" \
+                    --shard "$SLURM_PROCID/$SH" \
+                    -o "$OD/${PRE}_$(printf %03d "$SLURM_PROCID").json"' \
+            || { echo "stage $tag failed" >&2; return 1; }
+    else
+        apptainer exec "$CONT" python3 "$B/$tag" "$src" "${extra[@]}" \
+            --fields "$FIELDS" -o "$OUT/${pre}_000.json" || return 1
+    fi
+}
+
+echo "== analysis on ORIGINAL SDF ($SDFREADER) =="
+if [[ $SDFREADER == sdfstats ]]; then
+    # one MPI world streams every block in chunks: bandwidth scales with
+    # ranks, memory stays O(chunk) regardless of dump size
+    rm -f "$OUT"/stats_sdf_*.json
+    srun --label apptainer exec "$CONT" "$A/build/sdfstats" \
+        -p "$DATA" -g "$PAT" --fields "$FIELDS" -o "$OUT/stats_sdf_000.json" \
+        || exit 1
+else
+    run_stage analyze_sdf.py "$DATA" stats_sdf || exit 1
+fi
 
 echo "== analysis on CONVERTED openPMD (openpmd_api) =="
-apptainer exec "$CONT" python3 "$B/analyze_openpmd.py" "$SERIES" \
-    --fields "$FIELDS" -o "$OUT/stats_openpmd.json" || exit 1
+run_stage analyze_openpmd.py "$SERIES" stats_openpmd || exit 1
 
-echo "== comparison, rtol=$RTOL =="
+echo "== comparison, rtol=$RTOL, shards=$(ls "$OUT"/stats_sdf_*.json | wc -l)x2 =="
 apptainer exec "$CONT" python3 "$B/compare_analysis.py" \
-    "$OUT/stats_sdf.json" "$OUT/stats_openpmd.json" --rtol "$RTOL"
+    --sdf "$OUT"/stats_sdf_*.json --opmd "$OUT"/stats_openpmd_*.json \
+    --rtol "$RTOL" $([[ $SDFREADER == sdfstats ]] && echo --subset)
 rc=$?
 echo "physics comparison: rc=$rc   (reports in $OUT)"
 exit $rc

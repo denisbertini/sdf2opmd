@@ -9,6 +9,9 @@ analyze_openpmd.py output.
 usage:
     analyze_sdf.py SDF_DIR -o stats_sdf.json [--pattern 'normal_*.sdf']
                      [--fields rho,ex,ey,bz] [--species electron,electront]
+                     [--shard k/n]     # task k of n: this process reads
+                                       # files k, k+n, k+2n... (srun -n N,
+                                       # compare_analysis merges the parts)
 """
 import argparse
 import glob
@@ -46,17 +49,22 @@ def main():
     ap.add_argument("--fields", default="rho,ex,ey,bz")
     ap.add_argument("--species", default="",
                     help="limit species (default: all discovered)")
+    ap.add_argument("--shard", default="0/1", metavar="K/N",
+                    help="handle files[i] where i %% N == K")
     args = ap.parse_args()
 
     files = sorted(glob.glob(os.path.join(args.path, args.pattern)))
     if not files:
         sys.exit(f"no files matching {args.path}/{args.pattern}")
+    k, _, n = args.shard.partition("/")
+    k, n = int(k), int(n)
+    files = files[k::n]
 
     want_fields = [f for f in args.fields.split(",") if f]
     want_species = [s for s in args.species.split(",") if s]
 
     report = {"backend": "sdfr", "source": os.path.abspath(args.path),
-              "iterations": {}}
+              "shard": args.shard, "iterations": {}}
     for fname in files:
         f = sdfr.read(fname, derived=False)
         ids = f.id_dict

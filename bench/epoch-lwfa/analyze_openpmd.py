@@ -87,11 +87,15 @@ def main():
     ap.add_argument("-o", "--out", default="stats_openpmd.json")
     ap.add_argument("--fields", default="rho,ex,ey,bz")
     ap.add_argument("--species", default="")
+    ap.add_argument("--shard", default="0/1", metavar="K/N",
+                    help="analyze iterations[i] where i %% N == K")
     args = ap.parse_args()
 
     series = open_series(args.path)
     want_fields = [f for f in args.fields.split(",") if f]
     want_species = [s for s in args.species.split(",") if s]
+    k, _, n = args.shard.partition("/")
+    k, n = int(k), int(n)
 
     # EPOCH field id -> openPMD (record, component); see src/mapping.cpp
     field_map = {"ex": ("E", "x"), "ey": ("E", "y"), "ez": ("E", "z"),
@@ -100,8 +104,12 @@ def main():
     scalar = opmd.Record_Component.SCALAR
 
     report = {"backend": "openpmd_api", "source": os.path.abspath(args.path),
-              "iterations": {}}
-    for step, it in series.iterations.items():
+              "shard": args.shard, "iterations": {}}
+    all_steps = sorted(int(s) for s in series.iterations)
+    for idx, step in enumerate(all_steps):
+        if idx % n != k:
+            continue
+        it = series.iterations[step]
         if hasattr(it, "open"):
             it.open()  # deferred parsing: metadata is empty until opened
         entry = {"time": float(it.time), "dt": float(it.dt)

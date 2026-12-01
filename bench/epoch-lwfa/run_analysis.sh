@@ -32,8 +32,8 @@ for set in normal test; do
         -o "$OUT_DIR/stats_sdf_${set}.json"
     "$PY" analyze_openpmd.py "$OUT_DIR/simData$([ "$set" = test ] && echo Test || echo '')" \
         -o "$OUT_DIR/stats_openpmd_${set}.json"
-    "$PY" compare_analysis.py "$OUT_DIR/stats_sdf_${set}.json" \
-        "$OUT_DIR/stats_openpmd_${set}.json" || STATUS=1
+    "$PY" compare_analysis.py --sdf "$OUT_DIR/stats_sdf_${set}.json" \
+        --opmd "$OUT_DIR/stats_openpmd_${set}.json" || STATUS=1
 done
 
 echo "validation status: $STATUS"
