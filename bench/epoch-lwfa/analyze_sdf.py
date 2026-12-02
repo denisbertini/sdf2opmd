@@ -42,6 +42,47 @@ VAR_RE = re.compile(
 # canonical variable aliases, matching the converter's particleTarget()
 VAR_ALIAS = {"weight": "w"}
 
+# SDF datatype -> numpy (matches the validator's mapping)
+SDF_NP = {1: "<i4", 2: "<i8", 3: "<f4", 4: "<f8"}
+
+
+def raw_array(blk, path):
+    """Block data via direct file read with 64-bit offsets.
+
+    sdfr materialises block data through int32-buffered np.frombuffer,
+    which overflows (negative-offset ValueError) for blocks lying beyond
+    2 GiB - routine for EPOCH dumps with hundreds of millions of
+    particles. Metadata still comes from sdfr; only the byte slice is
+    ours. The Fortran-order reshape matches sdfr's own view exactly, so
+    downstream argmax-index semantics stay identical."""
+    raw = getattr(blk, "_contents", None)
+    np_dt = SDF_NP.get(int(raw.datatype)) if raw is not None else None
+    if np_dt is None:
+        return np.asarray(blk.data)
+    dims = [int(d) for d in (blk.dims or ())]
+    n = int(np.prod(dims)) if dims else int(raw.nelements)
+    a = np.fromfile(path, dtype=np_dt, count=n,
+                    offset=int(raw.data_location))
+    if len(dims) > 1:
+        a = a.reshape(dims, order="F")
+    return a
+
+
+def raw_grid_axes(blk, path):
+    """Grid node arrays (plain mesh): concatenated axes split by dims."""
+    raw = getattr(blk, "_contents", None)
+    np_dt = SDF_NP.get(int(raw.datatype)) if raw is not None else None
+    if np_dt is None:
+        return [np.asarray(a) for a in blk.data]
+    dims = [int(d) for d in (blk.dims or ())]
+    flat = np.fromfile(path, dtype=np_dt, count=int(np.prod(dims)),
+                       offset=int(raw.data_location))
+    out, off = [], 0
+    for d in dims:
+        out.append(flat[off:off + d])
+        off += d
+    return out
+
 
 def normalize(name):
     return re.sub(r"[^0-9a-zA-Z]", "_", name)
@@ -159,11 +200,11 @@ def main():
 
         grid = find_grid_mesh(ids)
         if grid is not None:
-            entry["grid"] = grid_stats(list(grid.data))
+            entry["grid"] = grid_stats(raw_grid_axes(grid, fname))
 
         for fld in want_fields:
             if fld in ids:
-                entry["fields"][fld] = array_stats(ids[fld].data)
+                entry["fields"][fld] = array_stats(raw_array(ids[fld], fname))
 
         dtblk = ids.get("dt")
         if dtblk is not None and block_class(dtblk) == "BlockConstant":
@@ -177,7 +218,7 @@ def main():
             vs = species[sp]
 
             def var(v):
-                return np.asarray(ids[vs[v]].data)
+                return np.asarray(raw_array(ids[vs[v]], fname))
 
             pos = None
             mesh = meshes.get(sp)
