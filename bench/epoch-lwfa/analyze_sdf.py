@@ -244,7 +244,9 @@ def main():
         report["iterations"][str(step)] = entry
         print(f"step {step}: t={entry['time']:.6e} "
               f"fields={len(entry['fields'])} "
-              f"species={ {s: e['n'] for s, e in entry['species'].items()} }")
+              f"species={ {s: e['n'] for s, e in entry['species'].items()} }",
+              flush=True)  # redirected stdout is block-buffered: without
+                           # this, shards stay silent until they exit
 
     with open(args.out, "w") as fh:
         json.dump(report, fh, indent=1, sort_keys=True)
