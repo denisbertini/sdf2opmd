@@ -20,11 +20,17 @@
 #   sbatch --nodes=2 --tasks-per-node=8 scripts/analyze_physics.sh   # sharded:
 #     TASKS auto = SLURM_NTASKS; each task analyzes files/i and iterations/i,
 #     partial JSONs are merged by the comparator. Scale with nodes, not RAM.
+#
+# ORION MEMORY RULE: cgroups cap a task at cpus-per-task x MemPerCPU
+# (2 G/core on the long partition). One openPMD task holds a WHOLE
+# iteration: the fat LWFA dumps (537M macroparticles) peak ~55 GB, so
+# tasks need >= ~28 CPUs at 2 G/core -> default here is 1 task x 48 cores
+# (94 G) per node. --mem-per-cpu above 1989M is rejected at submit time.
 #SBATCH --job-name=sdfphys
-#SBATCH --nodes=1
-#SBATCH --ntasks=1
-#SBATCH --cpus-per-task=16
-#SBATCH --mem-per-cpu=8G          # Orion: memory is accounted per CPU
+#SBATCH --nodes=4
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=48
+#SBATCH --mem-per-cpu=1960M         # Orion: memory is accounted per CPU
 #SBATCH --time=04:00:00
 #SBATCH --partition=long
 #SBATCH --output=sdfphys_%j.out
