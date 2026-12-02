@@ -68,9 +68,11 @@ run_stage() {                      # $1=py script  $2=input dir/series  $3=prefi
             env A="$A" CONT="$CONT" PAT="$PAT" FIELDS="$FIELDS" SRC="$src" \
             TAG="$tag" SH="$TASKS" PRE="$pre" OD="$OUT" bash -c '
                 set -f   # no globbing: PAT may contain [chars]
-                apptainer exec "$CONT" python3 "$A/bench/epoch-lwfa/$TAG" "$SRC" \
-                    ${PAT:+$([[ $TAG == analyze_sdf.py ]] && printf " --pattern %s" \
-                        "\"$PAT\"")} --fields "$FIELDS" \
+                pat=()
+                [[ $TAG == analyze_sdf.py && -n $PAT ]] &&
+                    pat=(--pattern "$PAT")
+                apptainer exec "$CONT" python3 "$A/bench/epoch-lwfa/$TAG" \
+                    "$SRC" "${pat[@]}" --fields "$FIELDS" \
                     --shard "$SLURM_PROCID/$SH" \
                     -o "$OD/${PRE}_$(printf %03d "$SLURM_PROCID").json"' \
             || { echo "stage $tag failed" >&2; return 1; }
