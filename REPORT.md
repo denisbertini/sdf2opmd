@@ -1,10 +1,14 @@
 # sdf2opmd — EPOCH SDF → openPMD conversion at LRZ Orion: final report
 
-**Deliverable.** `/lustre/rz/dbertini/io-tests/sdf/opmd_full` — the complete
+**Deliverable.** `/lustre/rz/dbertini/io-tests/sdf/opmd_full/shard_default` — the complete
 LWFA series: 100 checkpoints (steps 0–653, 1081×226×226 grid, fields + 5.4e8
 particles every 5th dump), ~350 GB, openPMD BP5 `file`-based encoding
 (`simData_NNNN.bp`), readable by any openPMD tool (openpmd-api, openPMD-viewer,
-paraview via ADIOS2). Job 16990, 4 nodes, ~5 min wall.
+paraview via ADIOS2). Produced by the standard recipe `pipeline/convert.sh
+--nodes=4 --legs=shard:default` (RESULT files=100 iterations=100, bytes=357e9);
+physics gate 100/100 ran against exactly this directory. (An earlier duplicate
+series from job 16990 sits directly in `opmd_full/` — identical bytes,
+delete one.)
 
 ## Converter
 
@@ -18,7 +22,7 @@ Dimension-agnostic, streams (no full-dump buffering; peak 0.7–1.8 GiB/rank).
 | gate | method | result |
 |---|---|---|
 | bit-exact | every SDF block vs its openPMD counterpart, rtol = 0 (numpy vs HDF5/ADIOS reads) | reference series 90/90 files; production series incl. the previously unvalidated 0000–0009: 10/10, 181 comparisons, 0 failures |
-| physics | independent readers compute derived quantities (field energies, particle spectra, dipoles) from SDF and openPMD, compared with summation-order-aware bounds | 90/90 checkpoints pass |
+| physics | independent readers compute derived quantities (field energies, particle spectra, dipoles) from SDF and openPMD, compared with summation-order-aware bounds | production series **100/100 iterations IDENTICAL @ rtol 1e-12** (job 16993; config header proves inputs: 100 SDFs vs the production series) |
 
 Known data pathology (converter-independent): this deck's px/py/pz are ~zero
 (γ≡1) — an EPOCH deck issue, self-documented by the analyzer.
@@ -60,3 +64,9 @@ scripts/validate_all.sh` → `VALIDATION PASSED`.
    healthy jobs were `scancel`ed mid-flight this campaign.
 4. Check `sacct` State before believing a crash: `CANCELLED 0:15` = someone
    pulled the plug, `FAILED` + log line = real error.
+5. `sbatch` parses options only BEFORE the script name — an `--export=...`
+   placed after it silently becomes a script argument, and a validation gate
+   then runs on its DEFAULTS (this bit us: a "PASS" was really the reference
+   series, caught only because 90 ≠ 100 iterations). Every gate now prints its
+   full config + input counts at start; verify that header before believing
+   any verdict.
