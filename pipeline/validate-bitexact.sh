@@ -7,4 +7,4 @@
 #   pipeline/validate-bitexact.sh [--nodes=...] [--export=ALL,OPMD=...,DATA=...]
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-exec sbatch "$here/../scripts/validate_all.sh" "$@"
+exec sbatch "$@" "$here/../scripts/validate_all.sh"

@@ -14,4 +14,4 @@
 #       --sdf physics/stats_sdf_*.json --opmd physics/stats_openpmd_*.json --subset
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-exec sbatch "$here/../scripts/analyze_physics.sh" "$@"
+exec sbatch "$@" "$here/../scripts/analyze_physics.sh"
