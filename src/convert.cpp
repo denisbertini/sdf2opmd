@@ -26,13 +26,6 @@ trim(std::string s)
     return s;
 }
 
-std::string
-trim(sdf_block_t const * b, char const * s)
-{
-    (void)b;
-    return trim(std::string(s ? s : ""));
-}
-
 void
 setMetaAttr(Attributable & a, std::string const & name, MetaValue const & mv)
 {
@@ -264,9 +257,9 @@ makeSeries(Cli const & cli, MPI_Comm comm)
     series.setAuthor(cli.author);
     if (!cli.machine.empty())
         series.setMachine(cli.machine);
-    series.setSoftware("sdf2opmd");
-    series.setSoftwareVersion(std::string(SDF2OPMD_VERSION) + " + SDF-C "
-        + sdf_get_library_commit_id());
+    series.setSoftware(
+        "sdf2opmd", std::string(SDF2OPMD_VERSION) + " + SDF-C "
+                    + sdf_get_library_commit_id());
     return series;
 }
 
