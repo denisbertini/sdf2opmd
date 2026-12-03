@@ -1,11 +1,43 @@
 #!/bin/bash
-# convert.sh -- curated entry point: the conversion-benchmark matrix.
-# Thin wrapper: all logic and Slurm headers live in scripts/submit_convert.sh.
+# convert.sh -- friendly front end for scripts/submit_convert.sh (the timed
+# SDF -> openPMD conversion matrix). Translates simple flags into sbatch
+# --export pairs, so hand-written --export=ALL,... strings with their
+# quoting/trailing-space hazards disappear. All other args pass through.
 #
-#   pipeline/convert.sh [--nodes=4] [--export=ALL,OUT=...,LEGS=...]
+#   pipeline/convert.sh --nodes=4 --out=../opmd_full --legs="shard:default" \
+#                       --pattern='00[0-9][0-9].sdf'
+#   pipeline/convert.sh --dry ...        # legs print commands, convert nothing
+#   SHOWCMD=1 pipeline/convert.sh ...    # print the sbatch line, do not submit
 #
-# LEGS (default: full matrix): world:default shard:default world:stripe ...
 # Emits one `RESULT backend=... layout=... secs=... GiBps=...` line per leg.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-exec sbatch "$here/../scripts/submit_convert.sh" "$@"
+
+nodes=${NODES:-} out=${ROOT:-${OUT:-}} legs=${LEGS:-} pat=${PAT:-} dry=0
+args=()
+for a in "$@"; do
+    case $a in
+        --nodes=*)      nodes=${a#*=} ;;
+        --out=*|--root=*) out=${a#*=} ;;
+        --legs=*)       legs=${a#*=} ;;
+        --pattern=*)    pat=${a#*=} ;;
+        --dry)          dry=1 ;;
+        *)              args+=("$a") ;;
+    esac
+done
+
+kv=(ALL)
+if [[ -n $out  ]]; then kv+=("ROOT=$out"); fi
+if [[ -n $legs ]]; then kv+=("LEGS=$legs"); fi
+if [[ -n $pat  ]]; then kv+=("PAT=$pat"); fi
+if [[ $dry == 1 ]]; then kv+=("DRY=1"); fi
+export_str=$(IFS=,; echo "${kv[*]}")
+
+cmd=(sbatch)
+if [[ -n $nodes ]]; then cmd+=(--nodes="$nodes"); fi
+cmd+=("--export=$export_str")
+cmd+=("$here/../scripts/submit_convert.sh" ${args[@]+"${args[@]}"})
+
+echo "+ ${cmd[*]}"
+if [[ ${SHOWCMD:-0} == 1 ]]; then exit 0; fi
+exec "${cmd[@]}"

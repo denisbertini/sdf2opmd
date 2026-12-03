@@ -5,10 +5,17 @@ or development material; nothing here contains logic - they are thin
 `sbatch` wrappers, so headers/env knobs stay in `scripts/`.
 
 ```sh
-pipeline/convert.sh            --nodes=4 --export=ALL,OUT=../opmd_bench
+pipeline/convert.sh --nodes=4 --out=../opmd_full --legs="shard:default" --pattern='00[0-9][0-9].sdf'
 pipeline/validate-bitexact.sh                      # gate 1: rtol-0 arrays
 pipeline/validate-physics.sh                       # gate 2: observables
 ```
+
+`convert.sh` flags map to sbatch `--export` pairs for you (`--nodes`,
+`--out`/`--root`, `--legs`, `--pattern`, `--dry`; unknown args pass
+through to sbatch; `SHOWCMD=1` prints the command without submitting).
+Never hand-write multi-line `--export=ALL,...` continuations - a trailing
+space after `\` silently drops every parameter and the job runs on defaults
+(this ate two benchmark submissions).
 
 | step | runs | verdict line |
 |---|---|---|
