@@ -18,7 +18,8 @@ pipeline/validate-physics.sh                       # gate 2: observables
 
 Knob cheat-sheet (via `--export=ALL,K=V`):
 
-- convert: `OUT=`, `LEGS="world:default shard:default"`, `PROBE=1`, `DRY=1`
+- convert: `ROOT=` (alias `OUT=`) - leg output root, default `../conv-bench`;
+  `LEGS="world:default shard:default"`, `PROBE=1`, `DRY=1`
 - bitexact: `DATA=`, `OPMD=`
 - physics: `SDFREADER=sdfr|sdfstats` (sdfstats: C++ MPI-IO streaming, fast,
   flat RAM, drops p95/id_unique -> comparator auto-`--subset`),

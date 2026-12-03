@@ -64,7 +64,7 @@ export TMPDIR=${SLURM_TMPDIR:-/tmp}      # sdfdump block staging on node NVMe
 # ---- configuration (override with --export=ALL,VAR=...) ---------------------
 A=${A:-/lustre/rz/dbertini/io-tests/sdf/sdf2opmd}    # repo clone with build/
 DATA=${DATA:-$A/../lwfa/data}                        # SDF dumps - read side
-ROOT=${ROOT:-$A/../conv-bench}                       # leg output root
+ROOT=${ROOT:-${OUT:-$A/../conv-bench}}               # leg output root (OUT= alias)
 PAT=${PAT:-'00[1-9][0-9].sdf'}                       # glob within DATA
 NAME=${NAME:-'simData_%04T.bp'}
 LEGS=${LEGS:-"world:default shard:default world:stripe"}
