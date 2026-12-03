@@ -238,11 +238,17 @@ run_leg() {
     local t0=$(date +%s%N) rc=0
     case $launch in
     world)
-        # CONVT=<seconds> puts a hard ceiling on the measured window: an MPI
-        # stall then ends the leg with rc=124 instead of eating the wall limit
-        local -a to=(); [[ -n ${CONVT:-} ]] && to=(timeout "$CONVT")
-        sayrun "${SRUN[@]}" --ntasks="$NT" --ntasks-per-node="$PPT" --label \
-            "${to[@]}" "${wrap[@]}" "$BIN" "${conv[@]}" --files "$list" || rc=1 ;;
+        # CONVT=<seconds> puts a hard ceiling on the measured window (rc=124).
+        # The timeout MUST wrap srun, never sit inside the step: as
+        # `srun ... timeout N <cmd>` every rank owns a timer, and on expiry the
+        # first one to fire SIGTERMs its own container -> srun reports one task
+        # "Exited 143", terminates the rest, and every node's PMIx wireup
+        # starts shouting pmixp_p2p_send retry-limit errors (job 16987: this
+        # looked exactly like a converter crash). One timer outside srun instead
+        # cancels the step cleanly and returns 124.
+        local -a to=(); [[ -n ${CONVT:-} ]] && to=(timeout -k 30 "$CONVT")
+        sayrun "${to[@]}" "${SRUN[@]}" --ntasks="$NT" --ntasks-per-node="$PPT" \
+            --label "${wrap[@]}" "$BIN" "${conv[@]}" --files "$list" || rc=1 ;;
     shard)
         # ONE srun step over the whole allocation, $NODES independent
         # worker groups carved out of it by the binary (--shards K): K
@@ -258,9 +264,9 @@ run_leg() {
         # scheduler onto the batch node (job 16980; a stale ${nodelist[i]}
         # index pinned every step to one node and the allocator cancelled
         # the ones that did not fit). Single step: no placement to get wrong.
-        local -a to=(); [[ -n ${CONVT:-} ]] && to=(timeout "$CONVT")
-        sayrun "${SRUN[@]}" --ntasks="$NT" --ntasks-per-node="$PPT" --label \
-            "${to[@]}" "${wrap[@]}" "$BIN" "${conv[@]}" --files "$list" \
+        local -a to=(); [[ -n ${CONVT:-} ]] && to=(timeout -k 30 "$CONVT")
+        sayrun "${to[@]}" "${SRUN[@]}" --ntasks="$NT" --ntasks-per-node="$PPT" \
+            --label "${wrap[@]}" "$BIN" "${conv[@]}" --files "$list" \
             --shards "${SHARDS:-$NODES}" || rc=1 ;;
     local)
         sayrun "$BIN" "${conv[@]}" --files "$list" || rc=1 ;;
