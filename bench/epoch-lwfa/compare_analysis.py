@@ -8,9 +8,30 @@ Exact: shapes, counts, ids. Tolerant (relative): float reductions whose
 value depends on summation order; maxima/quantiles only tolerate fp
 representation noise.
 
+SUMMATION-ORDER AWARE TOLERANCES. A float64 sum of N terms accumulated
+by two different algorithms (sequential C++ loop vs numpy SIMD-pairwise
+blocks) provably differs by ~eps*sqrt(N)*sum|terms| - with 5e8-element
+fields and dipoles of condition number ~1e7 (the electron centroid
+dipole is 0.1 while sum|y*w| is 2.4e6!) this floor sits at 1e-12..1e-7
+RELATIVE, far above any uniform rtol. Uniform 1e-12 on such leaves is
+mathematically unsatisfiable and produced false FAILs. So sum-type
+leaves get an error envelope derived from data already in the report:
+
+    fields.sum/sumsq            rel floor 1e-9   (observed drift <= 6e-12)
+    species.sum_w/mean_w/
+            sum_gamma/mean_gamma rel floor 1e-9
+    species.centroid[i]         abs floor K*eps*sqrt(n)*sum_w*max|axis_i|
+    species.mean_pos[i]         abs floor K*eps*sqrt(n)*max|axis_i|
+
+with K=100 (generous over the sqrt-N random-walk model for heavy-tailed
+data). Real conversion bugs - merged/wrong/dropped species or fields -
+move these observables by 4+ orders of magnitude more than the envelope.
+All other leaves (absmax + index, quantiles, n, ids, grids, times) stay
+at the strict rtol.
+
 usage: compare_analysis.py --sdf stats_sdf.json [shard .json ...]
                            --opmd stats_openpmd.json [shard .json ...]
-        [--rtol 1e-12] [--verbose]
+        [--rtol 1e-12] [--sum-rel 1e-9] [--verbose]
 exit 0 = identical within tolerance, 1 = mismatch, 2 = usage
 """
 import argparse
@@ -20,9 +41,40 @@ import sys
 
 INT_LEAFS = {"n", "nan_count", "id_sum", "id_min", "id_max", "id_unique",
              "shape"}
+EPS = 2.220446049250313e-16   # IEEE-754 double epsilon
+K_NOISE = 100.0               # envelope factor over sqrt-N model
 
 
-def cmp_val(path, a, b, rtol, diffs, verbose, subset=None):
+def build_floors(entry, sum_rel):
+    """path-suffix -> (rel_override, abs_floor) for fp-noise-prone leaves,
+    from conditioning data inside one iteration's report entry."""
+    floors = {}
+    for fld, st in (entry.get("fields") or {}).items():
+        for key in ("sum", "sumsq"):
+            if key in st:
+                floors[f"fields.{fld}.{key}"] = (sum_rel, 0.0)
+    for sp, st in (entry.get("species") or {}).items():
+        for key in ("sum_w", "mean_w", "sum_gamma", "mean_gamma"):
+            if key in st:
+                floors[f"species.{sp}.{key}"] = (sum_rel, 0.0)
+        n = st.get("n") or 0
+        ext = st.get("extent") or []
+        sumw = abs(st.get("sum_w") or 0.0)
+        if not n or len(ext) != 3:
+            continue
+        walk = math.sqrt(n) * EPS
+        for i, (lo, hi) in enumerate(ext):
+            axis = max(abs(lo), abs(hi))
+            if f"centroid" in st:
+                floors[f"species.{sp}.centroid[{i}]"] = (
+                    None, K_NOISE * walk * sumw * axis)
+            if "mean_pos" in st:
+                floors[f"species.{sp}.mean_pos[{i}]"] = (
+                    None, K_NOISE * walk * axis)
+    return floors
+
+
+def cmp_val(path, a, b, rtol, diffs, verbose, subset=None, floors=None):
     if isinstance(a, dict) or isinstance(b, dict):
         if not (isinstance(a, dict) and isinstance(b, dict)):
             diffs.append(f"{path}: type {type(a).__name__} vs "
@@ -38,7 +90,8 @@ def cmp_val(path, a, b, rtol, diffs, verbose, subset=None):
                     continue
                 diffs.append(f"{path}.{k}: missing on one side")
                 continue
-            cmp_val(f"{path}.{k}", a[k], b[k], rtol, diffs, verbose, subset)
+            cmp_val(f"{path}.{k}", a[k], b[k], rtol, diffs, verbose, subset,
+                    floors)
         return
     if isinstance(a, list) or isinstance(b, list):
         if not (isinstance(a, list) and isinstance(b, list)):
@@ -48,7 +101,7 @@ def cmp_val(path, a, b, rtol, diffs, verbose, subset=None):
             diffs.append(f"{path}: length {len(a)} vs {len(b)}")
             return
         for i, (x, y) in enumerate(zip(a, b)):
-            cmp_val(f"{path}[{i}]", x, y, rtol, diffs, verbose, subset)
+            cmp_val(f"{path}[{i}]", x, y, rtol, diffs, verbose, subset, floors)
         return
     if isinstance(a, bool) or isinstance(b, bool):
         if a != b:
@@ -68,7 +121,11 @@ def cmp_val(path, a, b, rtol, diffs, verbose, subset=None):
     fa, fb = float(a), float(b)
     if math.isnan(fa) and math.isnan(fb):
         return
-    tol = rtol * max(1.0, abs(fa), abs(fb))
+    rel, absf = (floors or {}).get(
+        path.split(".", 1)[1] if path.startswith("step ") else path,
+        (rtol, 0.0))
+    tol = max((rtol if rel is None else rel) * max(abs(fa), abs(fb)), absf,
+              rtol)
     if abs(fa - fb) > tol:
         diffs.append(f"{path}: {fa!r} != {fb!r} "
                      f"(|d|={abs(fa - fb):.3g} > {tol:.3g})")
@@ -101,6 +158,9 @@ def main():
     ap.add_argument("--opmd", nargs="+", required=True, metavar="JSON",
                     help="openPMD-side report(s), likewise")
     ap.add_argument("--rtol", type=float, default=1e-12)
+    ap.add_argument("--sum-rel", type=float, default=1e-9,
+                    help="relative floor for sum-type reduction leaves "
+                         "(cross-implementation fp accumulation noise)")
     ap.add_argument("--subset", action="store_true",
                     help="compare only keys present on both sides "
                          "(for streaming backends, e.g. sdfstats: no "
@@ -122,8 +182,16 @@ def main():
     skipped = []
     for step in sorted(it_ref, key=int):
         diffs = []
+        fl = build_floors(it_ref[step], args.sum_rel)
+        for k, (rel, absf) in build_floors(it_got[step],
+                                           args.sum_rel).items():
+            if k in fl:
+                prel, pabsf = fl[k]
+                fl[k] = (rel if prel is None else prel, max(absf, pabsf))
+            else:
+                fl[k] = (rel, absf)
         cmp_val(f"step {step}", it_ref[step], it_got[step], args.rtol, diffs,
-                args.verbose, skipped if args.subset else None)
+                args.verbose, skipped if args.subset else None, fl)
         total += len(diffs)
         if diffs:
             print(f"FAIL iteration {step} ({len(diffs)} mismatch(es)):")

@@ -52,10 +52,22 @@ FIELDS=${FIELDS:-'ex,ey,ez,bx,by,bz,rho'}   # absent ones are skipped, noted
 RTOL=${RTOL:-1e-12}
 TASKS=${TASKS:-${SLURM_NTASKS:-1}}
 SDFREADER=${SDFREADER:-sdfr}       # sdfr | sdfstats (MPI-IO, no whole-file RAM)
+RESUME=${RESUME:-0}                # 1: keep existing stage JSONs, rerun only
+                                   # the comparison (e.g. after comparator fixes)
 B=$A/bench/epoch-lwfa
 
 mkdir -p "$OUT"
 apptainer exec "$CONT" true || { echo "container unusable" >&2; exit 1; }
+
+have_stage() {                     # $1=prefix: completed report set on disk?
+    local c
+    c=$(ls "$OUT/$1"_*.json 2>/dev/null | wc -l)
+    if [[ $1 == stats_sdf && $SDFREADER == sdfstats ]]; then
+        [[ -f "$OUT/stats_sdf_000.json" ]]
+    else
+        (( c >= TASKS ))
+    fi
+}
 
 # one analysis stage, sharded TASKS ways over the allocation's tasks
 run_stage() {                      # $1=py script  $2=input dir/series  $3=prefix
@@ -83,7 +95,9 @@ run_stage() {                      # $1=py script  $2=input dir/series  $3=prefi
 }
 
 echo "== analysis on ORIGINAL SDF ($SDFREADER) =="
-if [[ $SDFREADER == sdfstats ]]; then
+if [[ $RESUME == 1 ]] && have_stage stats_sdf; then
+    echo "   (resume: keeping existing $OUT/stats_sdf_*.json)"
+elif [[ $SDFREADER == sdfstats ]]; then
     # one MPI world streams every block in chunks: bandwidth scales with
     # ranks, memory stays O(chunk) regardless of dump size
     rm -f "$OUT"/stats_sdf_*.json
@@ -95,7 +109,11 @@ else
 fi
 
 echo "== analysis on CONVERTED openPMD (openpmd_api) =="
-run_stage analyze_openpmd.py "$SERIES" stats_openpmd || exit 1
+if [[ $RESUME == 1 ]] && have_stage stats_openpmd; then
+    echo "   (resume: keeping existing $OUT/stats_openpmd_*.json)"
+else
+    run_stage analyze_openpmd.py "$SERIES" stats_openpmd || exit 1
+fi
 
 echo "== comparison, rtol=$RTOL, shards=$(ls "$OUT"/stats_sdf_*.json | wc -l)x2 =="
 apptainer exec "$CONT" python3 "$B/compare_analysis.py" \
