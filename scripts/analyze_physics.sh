@@ -57,6 +57,12 @@ RESUME=${RESUME:-0}                # 1: keep existing stage JSONs, rerun only
 B=$A/bench/epoch-lwfa
 
 mkdir -p "$OUT"
+# self-documenting: the 90-vs-100 confusion of Dec 2026 was a silent
+# --export failure; never let a gate run without naming its inputs again
+echo "== config: DATA=$DATA PAT=$PAT SERIES=$SERIES OUT=$OUT RTOL=$RTOL TASKS=$TASKS SDFREADER=$SDFREADER"
+n_in=$(find "$DATA" -maxdepth 1 -name "$PAT" | wc -l)
+[[ -d $SERIES ]] || { echo "SERIES not a directory: $SERIES" >&2; exit 1; }
+echo "== inputs: $n_in SDF file(s); $(find "$SERIES" -maxdepth 1 -name '*.bp' | wc -l) iteration(s) in series"
 apptainer exec "$CONT" true || { echo "container unusable" >&2; exit 1; }
 
 have_stage() {                     # $1=prefix: completed report set on disk?
