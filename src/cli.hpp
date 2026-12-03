@@ -22,6 +22,10 @@ struct Cli
     std::string engine;         // raw adios2 JSON config fragment (optional)
     bool info = false;          // print SDF block table, don't convert
     bool quiet = false;
+    int shards = 1;             // split ranks into K isolated sub-worlds,
+                                // each converting its own byte-balanced
+                                // slice of the inputs (embarrassingly
+                                // parallel, no cross-group communication)
 
     // Parses argv. Returns std::nullopt when the program should exit without
     // doing work (--help was shown or a parse error occurred).

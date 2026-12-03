@@ -62,6 +62,10 @@ Cli::parse(int argc, char * * argv)
         ("machine", "openPMD machine attribute",
             cxxopts::value<std::string>(cli.machine))
         ("info", "print SDF block information and exit")
+        ("shards", "split into K independent sub-worlds of size/K ranks, "
+                   "each converting a byte-balanced (LPT) slice of the "
+                   "inputs; no cross-group communication",
+            cxxopts::value<int>(cli.shards))
         ("quiet", "reduce output");
     // clang-format on
 
@@ -73,6 +77,8 @@ Cli::parse(int argc, char * * argv)
     }
     cli.info = result.count("info") > 0;
     cli.quiet = result.count("quiet") > 0;
+    if (cli.shards < 1)
+        throw std::runtime_error("--shards must be >= 1");
 
     if (result.count("fields"))
         cli.fields = splitList(result["fields"].as<std::string>());

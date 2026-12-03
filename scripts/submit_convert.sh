@@ -12,7 +12,8 @@
 # pairs, default matrix:
 #
 #   leg a  world:default  one MPI world over the allocation, MDT placement
-#   leg b  shard:default  one srun step (own MPI world) per node, disjoint
+#   leg b  shard:default  one srun step; binary splits the world into
+#                        per-node sub-worlds (--shards)
 #                        file slices, MDT placement
 #                          -> a/b isolates the LAUNCH MECHANISM
 #   leg c  world:stripe   one MPI world, 16-stripe output directory
@@ -37,9 +38,10 @@
 #          `apptainer exec $CONT sdf2opmd`; the MPI world bootstraps through
 #          the PMI/PMIx Slurm hands down. Only mode that spreads ONE fat dump
 #          over several nodes.
-#   shard  concurrent per-node srun job steps (disjoint nodes), each an
-#          independent world over its own file slice
-#          over that node's file subset. No PMI/PMIx dependency at all.
+#   shard  ONE srun step; the binary splits the world into K contiguous
+#          rank groups (--shards K), each an independent world
+#          over its own byte-balanced (LPT) file slice.
+#          No cross-group communication. Granularity: one file.
 #          Granularity is one file.
 #   local  no Slurm (workstation rehearsal; legs run sequentially in-process)
 #   Both cluster modes yield the same series: file-based openPMD output is one
@@ -233,66 +235,24 @@ run_leg() {
         sayrun "${SRUN[@]}" --ntasks="$NT" --ntasks-per-node="$PPT" --label \
             "${to[@]}" "${wrap[@]}" "$BIN" "${conv[@]}" --files "$list" || rc=1 ;;
     shard)
-        # One INDEPENDENT MPI world per node, each on a disjoint file
-        # slice, launched as concurrent per-node srun steps (same pmix
-        # mechanism the world leg uses; steps use disjoint nodes, which
-        # Slurm admits concurrently). Nested `mpirun` inside the batch is
-        # NOT usable here: the container's PRTE follows SLURM_JOB_NODELIST
-        # and spawns daemons across nodes, whose rendezvous then fails
-        # ("daemon failed to report back", exit 255) - and a per-node
-        # nested world would all be handed the same full file list,
-        # quadrupling the work anyway.
-        local -a nodelist=()
-        [[ -n ${SLURM_JOB_NODELIST:-} ]] &&
-            mapfile -t nodelist < <(scontrol show hostnames "$SLURM_JOB_NODELIST")
-        if (( ${#nodelist[@]} == 0 )); then
-            echo "shard leg: no SLURM_JOB_NODELIST, single step over full slice" >&2
-            sayrun "${SRUN[@]}" --ntasks="$PPT" --ntasks-per-node="$PPT" --label \
-                "${wrap[@]}" "$BIN" "${conv[@]}" --files "$list" || rc=1
-        else
-            local -a step_pids=() ovl=()
-            [[ ${OVERLAP:-0} == 1 ]] && ovl=(--overlap)  # if the cluster's
-            # step checker serializes even disjoint-node steps, add
-            # --export=ALL,OVERLAP=1 to permit concurrency explicitly
-            # NB: loop vars must NOT collide with the matrix loop's `i`
-            # (bash for-loop vars are global; clobbering it skipped the
-            # third leg on job 16976 while still reporting ALL LEGS PASSED)
-            #
-            # Byte-balanced assignment, greedy LPT (longest-processing-time
-            # first): sort this leg's files by size descending and hand each
-            # to the currently least-loaded node. File COUNT balance is
-            # meaningless on bimodal dumps (fat EPOCH dumps are ~20000x the
-            # lean test-particle dumps; round-robin gave shards 42 s..101 s
-            # on job 16976). LPT bounds the slowest shard at 4/3 of optimal
-            # for any N and any fat/lean mix, usually far less.
-            local -a nslice_str=() nslice_load=()
-            local sz fid min
-            for ((nid = 0; nid < ${#nodelist[@]}; nid++)); do
-                nslice_str[nid]=""; nslice_load[nid]=0
-            done
-            while read -r sz fid; do
-                min=0
-                for ((nid = 1; nid < ${#nodelist[@]}; nid++)); do
-                    (( nslice_load[nid] < nslice_load[min] )) && min=$nid
-                done
-                if [[ -z ${nslice_str[min]} ]]; then nslice_str[min]=$fid
-                else nslice_str[min]+=:$fid; fi
-                nslice_load[min]=$(( nslice_load[min] + sz ))
-            done < <(for fid in "${slice[@]}"; do
-                         printf '%s %s\n' "$(stat -c %s "$fid")" "$fid"
-                     done | sort -rn)
-            for ((nid = 0; nid < ${#nodelist[@]}; nid++)); do
-                local nlist=${nslice_str[nid]}
-                [[ -n $nlist ]] || continue   # fewer files than nodes
-                echo "shard $nid ${nodelist[nid]}: $(awk -F: '{print NF}' <<<"$nlist") file(s), $(awk -v b="${nslice_load[nid]}" 'BEGIN{printf "%.1f GiB", b/1073741824}')"
-                sayrun "${SRUN[@]}" --label --job-name="shard$nid" "${ovl[@]}" \
-                    --nodelist="${nodelist[i]}" --nodes=1 \
-                    --ntasks="$PPT" --ntasks-per-node="$PPT" \
-                    "${wrap[@]}" "$BIN" "${conv[@]}" --files "$nlist" &
-                step_pids+=($!)
-            done
-            for pid in "${step_pids[@]}"; do wait "$pid" || rc=1; done
-        fi ;;
+        # ONE srun step over the whole allocation, $NODES independent
+        # worker groups carved out of it by the binary (--shards K): K
+        # contiguous rank blocks, zero cross-group communication, each
+        # group converting its own byte-balanced slice (greedy LPT by
+        # file size, computed in the binary - EPOCH dumps are bimodal,
+        # count balance skew was measured 2.4x). srun's default block
+        # distribution places one rank block per node, so this IS the
+        # embarrassingly-parallel per-node scheme - but through the one
+        # launcher Slurm always places correctly. History: nested mpirun
+        # per node failed (PRTE cross-node daemon spawn, 743aad2 note),
+        # and concurrent per-node srun steps were mis-placed by the
+        # scheduler onto the batch node (job 16980; a stale ${nodelist[i]}
+        # index pinned every step to one node and the allocator cancelled
+        # the ones that did not fit). Single step: no placement to get wrong.
+        local -a to=(); [[ -n ${CONVT:-} ]] && to=(timeout "$CONVT")
+        sayrun "${SRUN[@]}" --ntasks="$NT" --ntasks-per-node="$PPT" --label \
+            "${to[@]}" "${wrap[@]}" "$BIN" "${conv[@]}" --files "$list" \
+            --shards "$NODES" || rc=1 ;;
     local)
         sayrun "$BIN" "${conv[@]}" --files "$list" || rc=1 ;;
     *) echo "unknown launch '$launch' in leg '$spec'" >&2; return 2 ;;

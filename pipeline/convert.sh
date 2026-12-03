@@ -14,6 +14,7 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 nodes=${NODES:-} out=${ROOT:-${OUT:-}} legs=${LEGS:-} pat=${PAT:-} dry=0
+extra_kv=()
 args=()
 for a in "$@"; do
     case $a in
@@ -21,6 +22,8 @@ for a in "$@"; do
         --out=*|--root=*) out=${a#*=} ;;
         --legs=*)       legs=${a#*=} ;;
         --pattern=*)    pat=${a#*=} ;;
+        --overlap)      extra_kv+=(OVERLAP=1) ;;
+        --convt=*)      extra_kv+=("CONVT=${a#*=}") ;;
         --dry)          dry=1 ;;
         *)              args+=("$a") ;;
     esac
