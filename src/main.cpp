@@ -26,6 +26,7 @@
 //
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <exception>
 #include <filesystem>
 #include <iostream>
@@ -109,6 +110,9 @@ main(int argc, char * * argv)
     }
 
     MpiScope mpi(argc, &argv);
+    // srun pipes stdout: make progress lines visible in the job log
+    // immediately, not when a 4 KiB buffer happens to fill
+    setvbuf(stdout, nullptr, _IOLBF, 0);
     CommSize const world(MPI_COMM_WORLD);
     MPI_Comm comm = MPI_COMM_WORLD; // -> shard subgroup communicator
 

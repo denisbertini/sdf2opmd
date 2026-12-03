@@ -186,7 +186,12 @@ fi
 # ---- can the MPI world bootstrap? (hard timeout: a stall dies as rc=124 in
 # ---- PROBE_T seconds, never as a job someone has to scancel) ---------------
 need_probe=0
-for spec in "${LEGS[@]}"; do [[ $spec == world:* ]] && need_probe=1; done
+# probe on ANY cluster launch, not just world legs: since the shard leg is
+# a single full-allocation srun step too, its bootstrap can stall exactly
+# the same way (job 16981: 128-rank shard step sat idle 2:41 at 130 MiB
+# RSS with no log output, then was cancelled). The probe turns that silence
+# into a hard rc=124 failure within PROBE_T seconds.
+for spec in "${LEGS[@]}"; do [[ $spec != local:* ]] && need_probe=1; done
 if [[ $PROBE == 1 && $DRY != 1 && $need_probe == 1 ]]; then
     echo "probing MPI world: ${ALL[0]##*/} --info on $NT rank(s) / $NODES node(s), timeout ${PROBE_T:-180}s"
     t0=$(date +%s)
