@@ -28,8 +28,9 @@
 # identical (the MDT default layout can change cluster-wide -- verify, don't
 # assume).
 #
-# Validation runs AFTER each leg's measured window and gates the job: a leg
-# whose output is not bit-exact against its SDF inputs fails the job.
+# Validation (bit-exact vs SDF inputs) can run AFTER each leg's measured
+# window and gate the job - off by default, see VALIDATE below; the real
+# gate is pipeline/validate-bitexact.sh with a proper memory reservation.
 #
 # Launch modes:
 #   world  srun starts one task per rank, the task being
@@ -73,7 +74,13 @@ MPI_TAG=${MPI_TAG:-pmix}                             # srun --mpi= (or '')
 PROBE=${PROBE:-1}                                    # cross-node MPI smoke test
 COLD=${COLD:-rotate}                                 # rotate | same
 DRY=${DRY:-0}
-VALIDATE=${VALIDATE:-1}
+# Bit-exact gate after each leg. OFF by default: the gate is a separate
+# campaign with a real memory budget (pipeline/validate-bitexact.sh ->
+# validate_all.sh, 16 cpu x 8G); revalidating inside the timing job doubles
+# the Lustre traffic and, before the VALCPUS/VALMEM step request existed,
+# OOM-killed the job on fat dumps. Set VALIDATE=1 to gate each leg inline
+# (small fixtures; adds ~2x read time).
+VALIDATE=${VALIDATE:-0}
 EXTRA=${EXTRA:-}
 ENGINE_JSON=${ENGINE_JSON:-}
 # ----------------------------------------------------------------------------
@@ -275,16 +282,21 @@ run_leg() {
         'BEGIN{printf "RESULT   leg=%-16s files=%d iterations=%d bytes=%d wall=%.2fs %.1f MB/s %.2fs/file %.1f MB/s/rank\n", s, f, i, bb, w, bb/1e6/w, w/f, bb/1e6/w/n}'
     if (( rc != 0 )); then echo "LEG $spec FAILED (rc=$rc)" >&2; return 1; fi
     if (( n != hi - lo )); then
-        echo "LEG $spec FAILED: $f inputs, $n iterations" >&2; return 1; fi
+        echo "LEG $spec FAILED: $(( hi - lo )) inputs, $n iterations" >&2; return 1; fi
     if (( VALIDATE )); then
         local t2=$(date +%s%N)
         # validate exactly the files THIS leg converted: with COLD=rotate the
-        # other slices were never written into this leg's series
+        # other slices were never written into this leg's series.
+        # MEMORY: the validator peaks at the largest single dump (multi-GB
+        # float64 upcasts); Orion caps step RAM at cpus x mem-per-cpu, so the
+        # step must NOT inherit this job's 1-cpu conversion header - that is
+        # an instant OOM kill on a fat dump (job 16974 steps .3/.8).
         if [[ $launch == local ]]; then
             "${PYTHON:-python3}" "$VAL" "${slice[@]}" \
                 --series "$out" "${DUMP[@]}" || return 1
         else
             "${SRUN[@]}" --ntasks=1 --ntasks-per-node=1 --label \
+                --cpus-per-task="${VALCPUS:-16}" --mem-per-cpu="${VALMEM:-8G}" \
                 "${wrap[@]}" "${PYTHON:-python3}" "$VAL" "${slice[@]}" \
                 --series "$out" "${DUMP[@]}" || return 1
         fi

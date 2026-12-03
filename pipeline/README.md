@@ -19,7 +19,9 @@ pipeline/validate-physics.sh                       # gate 2: observables
 Knob cheat-sheet (via `--export=ALL,K=V`):
 
 - convert: `ROOT=` (alias `OUT=`) - leg output root, default `../conv-bench`;
-  `LEGS="world:default shard:default"`, `PROBE=1`, `DRY=1`
+  `LEGS="world:default shard:default"`, `PROBE=1`, `DRY=1`,
+  `VALIDATE=1` (gate each leg inline; needs `VALCPUS`/`VALMEM`, default 16x8G -
+  normally run the gate separately instead)
 - bitexact: `DATA=`, `OPMD=`
 - physics: `SDFREADER=sdfr|sdfstats` (sdfstats: C++ MPI-IO streaming, fast,
   flat RAM, drops p95/id_unique -> comparator auto-`--subset`),
