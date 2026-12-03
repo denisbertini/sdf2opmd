@@ -254,14 +254,18 @@ run_leg() {
             [[ ${OVERLAP:-0} == 1 ]] && ovl=(--overlap)  # if the cluster's
             # step checker serializes even disjoint-node steps, add
             # --export=ALL,OVERLAP=1 to permit concurrency explicitly
-            for ((i = 0; i < ${#nodelist[@]}; i++)); do
+            # NB: loop vars must NOT collide with the matrix loop's `i`
+            # (bash for-loop vars are global; clobbering it skipped the
+            # third leg on job 16976 while still reporting ALL LEGS PASSED)
+            for ((nid = 0; nid < ${#nodelist[@]}; nid++)); do
                 local -a nslice=()
-                for ((j = i; j < ${#slice[@]}; j += ${#nodelist[@]})); do
-                    nslice+=("${slice[j]}")
+                for ((fid = nid; fid < ${#slice[@]}; fid += ${#nodelist[@]})); do
+                    nslice+=("${slice[fid]}")
                 done
                 local nlist
                 nlist=$(printf '%s:' "${nslice[@]}"); nlist=${nlist%:}
-                sayrun "${SRUN[@]}" --label --job-name="shard$i" "${ovl[@]}" \
+                [[ -n $nlist ]] || continue   # fewer files than nodes
+                sayrun "${SRUN[@]}" --label --job-name="shard$nid" "${ovl[@]}" \
                     --nodelist="${nodelist[i]}" --nodes=1 \
                     --ntasks="$PPT" --ntasks-per-node="$PPT" \
                     "${wrap[@]}" "$BIN" "${conv[@]}" --files "$nlist" &
@@ -306,10 +310,16 @@ run_leg() {
 }
 
 # ---- run the matrix ---------------------------------------------------------
-fail=0
+fail=0 ran=0
 for ((i = 0; i < nl; ++i)); do
     run_leg "${LEGS[i]}" $i || { echo "leg ${LEGS[i]} failed"; fail=1; }
+    ran=$(( ran + 1 ))
 done
+# a loop that silently executed fewer legs than requested is a FAILURE,
+# never a green run (guards against loop-variable clobbering, cf. job 16976)
+if (( ran != nl )); then
+    echo "ABORT: ran $ran of $nl legs" >&2; fail=1
+fi
 
 echo "==============================================================="
 echo "matrix legs=${#LEGS[@]}  cold=$COLD  ranks=$NT  nodes=$NODES"
