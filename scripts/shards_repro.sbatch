@@ -21,6 +21,7 @@ export APPTAINER_CONFIGDIR=/tmp/$USER
 export OMPI_MCA_io=romio341
 A=${A:-/lustre/rz/dbertini/io-tests/sdf/sdf2opmd}
 DATA=${DATA:-$A/../lwfa/data}
+FULL=${FULL:-0}        # 1 = whole 100-file production list, attempt A only
 LOGD=$A/shards-repro-logs.$SLURM_JOB_ID
 rm -rf "$LOGD"; mkdir -p "$LOGD"
 
@@ -30,8 +31,14 @@ ls -l build/sdf2opmd
 apptainer exec "$CONT" build/sdf2opmd --help 2>&1 | grep -m1 shards || echo "!! NO --shards: rebuild!"
 
 # 6 files: 2 fat (steps 0000,0005) + 4 lean -> crash reproduces early
-FILES=$(echo "$DATA/0000.sdf" "$DATA/0005.sdf" "$DATA/0001.sdf" \
-        "$DATA/0002.sdf" "$DATA/0003.sdf" "$DATA/0004.sdf" | tr ' ' ':')
+if [[ $FULL == 1 ]]; then
+    # production scale: every file, four groups of ~25 hammering one
+    # output dir for minutes - what 16982/16983 actually ran
+    FILES=$(find "$DATA" -maxdepth 1 -name '00[0-9][0-9].sdf' | sort | paste -sd:)
+else
+    FILES=$(echo "$DATA/0000.sdf" "$DATA/0005.sdf" "$DATA/0001.sdf" \
+            "$DATA/0002.sdf" "$DATA/0003.sdf" "$DATA/0004.sdf" | tr ' ' ':')
+fi
 
 attempt() {                      # $1 = shards K, $2 = outdir
     local L="$LOGD/s$1"; rm -rf "$L"; mkdir -p "$L"
@@ -57,12 +64,24 @@ attempt() {                      # $1 = shards K, $2 = outdir
 }
 
 mkdir -p "$A/../shards-repro-a" "$A/../shards-repro-b"
-attempt 4 "$A/../shards-repro-a"; ra=$?
-attempt 1 "$A/../shards-repro-b"; rb=$?
-echo "=================================================="
-echo "VERDICT: shards4 rc=$ra   world(rc of shards1) rc=$rb"
-if (( ra != 0 && rb == 0 )); then echo "  -> fault isolated to the --shards split path"
-elif (( ra != 0 && rb != 0 )); then echo "  -> BOTH fail: not the split; step/env problem"
-elif (( ra == 0 && rb == 0 )); then echo "  -> BOTH pass on 6 files: rerun A with the full file list"
+if [[ $FULL == 1 ]]; then
+    rm -rf "$A/../shards-repro-full"
+    attempt 4 "$A/../shards-repro-full"; ra=$?
+    echo "=================================================="
+    echo "VERDICT: full-list shards4 rc=$ra  (iterations: $(find "$A/../shards-repro-full" -maxdepth 1 -name '*.bp' | wc -l)/100)"
+    if (( ra != 0 )); then echo "  -> CRASH REPRODUCED at production scale - the per-rank"
+        echo "     STDERR block above (and its OMPI 'An error occurred' banner,"
+        echo "     if any) names the killer; next step is per-shard output dirs"
+    else echo "  -> full list passes too: production runs must be compared in detail"
+    fi
+else
+    attempt 4 "$A/../shards-repro-a"; ra=$?
+    attempt 1 "$A/../shards-repro-b"; rb=$?
+    echo "=================================================="
+    echo "VERDICT: shards4 rc=$ra   world(rc of shards1) rc=$rb"
+    if (( ra != 0 && rb == 0 )); then echo "  -> fault isolated to the --shards split path"
+    elif (( ra != 0 && rb != 0 )); then echo "  -> BOTH fail: not the split; step/env problem"
+    elif (( ra == 0 && rb == 0 )); then echo "  -> BOTH pass on 6 files: rerun with --export=ALL,FULL=1"
+    fi
 fi
 echo "per-rank logs kept in $LOGD"
