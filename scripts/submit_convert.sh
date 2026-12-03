@@ -257,14 +257,34 @@ run_leg() {
             # NB: loop vars must NOT collide with the matrix loop's `i`
             # (bash for-loop vars are global; clobbering it skipped the
             # third leg on job 16976 while still reporting ALL LEGS PASSED)
+            #
+            # Byte-balanced assignment, greedy LPT (longest-processing-time
+            # first): sort this leg's files by size descending and hand each
+            # to the currently least-loaded node. File COUNT balance is
+            # meaningless on bimodal dumps (fat EPOCH dumps are ~20000x the
+            # lean test-particle dumps; round-robin gave shards 42 s..101 s
+            # on job 16976). LPT bounds the slowest shard at 4/3 of optimal
+            # for any N and any fat/lean mix, usually far less.
+            local -a nslice_str=() nslice_load=()
+            local sz fid min
             for ((nid = 0; nid < ${#nodelist[@]}; nid++)); do
-                local -a nslice=()
-                for ((fid = nid; fid < ${#slice[@]}; fid += ${#nodelist[@]})); do
-                    nslice+=("${slice[fid]}")
+                nslice_str[nid]=""; nslice_load[nid]=0
+            done
+            while read -r sz fid; do
+                min=0
+                for ((nid = 1; nid < ${#nodelist[@]}; nid++)); do
+                    (( nslice_load[nid] < nslice_load[min] )) && min=$nid
                 done
-                local nlist
-                nlist=$(printf '%s:' "${nslice[@]}"); nlist=${nlist%:}
+                if [[ -z ${nslice_str[min]} ]]; then nslice_str[min]=$fid
+                else nslice_str[min]+=:$fid; fi
+                nslice_load[min]=$(( nslice_load[min] + sz ))
+            done < <(for fid in "${slice[@]}"; do
+                         printf '%s %s\n' "$(stat -c %s "$fid")" "$fid"
+                     done | sort -rn)
+            for ((nid = 0; nid < ${#nodelist[@]}; nid++)); do
+                local nlist=${nslice_str[nid]}
                 [[ -n $nlist ]] || continue   # fewer files than nodes
+                echo "shard $nid ${nodelist[nid]}: $(awk -F: '{print NF}' <<<"$nlist") file(s), $(awk -v b="${nslice_load[nid]}" 'BEGIN{printf "%.1f GiB", b/1073741824}')"
                 sayrun "${SRUN[@]}" --label --job-name="shard$nid" "${ovl[@]}" \
                     --nodelist="${nodelist[i]}" --nodes=1 \
                     --ntasks="$PPT" --ntasks-per-node="$PPT" \
