@@ -21,6 +21,7 @@ for a in "$@"; do
         --nodes=*)      nodes=${a#*=} ;;
         --out=*|--root=*) out=${a#*=} ;;
         --legs=*)       legs=${a#*=} ;;
+        --workers=*)    extra_kv+=("SHARDS=${a#*=}") ;;
         --pattern=*)    pat=${a#*=} ;;
         --overlap)      extra_kv+=(OVERLAP=1) ;;
         --convt=*)      extra_kv+=("CONVT=${a#*=}") ;;

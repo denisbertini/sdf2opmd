@@ -71,6 +71,10 @@ ROOT=${ROOT:-${OUT:-$A/../conv-bench}}               # leg output root (OUT= ali
 PAT=${PAT:-'00[1-9][0-9].sdf'}                       # glob within DATA
 NAME=${NAME:-'simData_%04T.bp'}
 LEGS=${LEGS:-"world:default shard:default world:stripe"}
+SHARDS=${SHARDS:-}                                 # shard leg worker groups
+                                                   # (default: one per node;
+                                                   # SHARDS=1 = plain world,
+                                                   # for bisecting)
 STRIPE=${STRIPE:-16}                                 # OSTs for ':stripe' legs
 MPI_TAG=${MPI_TAG:-pmix}                             # srun --mpi= (or '')
 PROBE=${PROBE:-1}                                    # cross-node MPI smoke test
@@ -257,7 +261,7 @@ run_leg() {
         local -a to=(); [[ -n ${CONVT:-} ]] && to=(timeout "$CONVT")
         sayrun "${SRUN[@]}" --ntasks="$NT" --ntasks-per-node="$PPT" --label \
             "${to[@]}" "${wrap[@]}" "$BIN" "${conv[@]}" --files "$list" \
-            --shards "$NODES" || rc=1 ;;
+            --shards "${SHARDS:-$NODES}" || rc=1 ;;
     local)
         sayrun "$BIN" "${conv[@]}" --files "$list" || rc=1 ;;
     *) echo "unknown launch '$launch' in leg '$spec'" >&2; return 2 ;;
