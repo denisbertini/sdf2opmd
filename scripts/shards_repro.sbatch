@@ -58,7 +58,10 @@ attempt() {                      # $1 = shards K, $2 = outdir
         echo "--- ${f##*/}:"; tail -12 "$f"
     done
     echo "-- shard plan / progress lines seen:"
-    grep -h 'sdf2opmd' "$L"/out_*.out 2>/dev/null | sort -u | head -20
+    local plans; plans=$(grep -h 'sdf2opmd' "$L"/out_*.out 2>/dev/null | sort -u)
+    printf '%s\n' "$plans" | head -20     # capture-then-head: a bare
+                                          # `sort | head` makes sort shout
+                                          # "Broken pipe" when head quits
     echo "-- iterations produced: $(find "$2" -maxdepth 1 -name '*.bp' 2>/dev/null | wc -l) / 6"
     return $rc
 }
