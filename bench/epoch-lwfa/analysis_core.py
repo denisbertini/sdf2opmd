@@ -58,16 +58,32 @@ def particle_stats(pos, mom, w, ids=None):
         px, py, pz = (np.asarray(v, dtype=np.float64) for v in mom)
         assert px.size == n, "length mismatch"
         gamma = np.sqrt(1.0 + px * px + py * py + pz * pz)
+        max_p = float(np.sqrt(px * px + py * py + pz * pz).max()) if n else 0.0
     else:
         gamma = np.ones(n, dtype=np.float64)
+        max_p = None
     out = {
         "n": n,
+        # momentum bookkeeping: distinguishes "gamma==1 because p is stored
+        # as ~0" (momentum: true, max_p ~ 0 -> deck/output pathology) from
+        # "gamma==1 because no momentum was stored at all" (momentum: false)
+        "momentum": mom is not None,
+        "max_p": max_p,
         "sum_w": float(ww.sum(dtype=np.float64)),
         "mean_w": float(ww.sum(dtype=np.float64) / n) if n else 0.0,
         "centroid": [
             float((x * ww).sum(dtype=np.float64)) if n else 0.0,
             float((y * ww).sum(dtype=np.float64)) if n else 0.0,
             float((z * ww).sum(dtype=np.float64)) if n else 0.0,
+        ],
+        # weighted mean position: centroid dipole / total weight
+        "mean_pos": [
+            float((x * ww).sum(dtype=np.float64) / ww.sum(dtype=np.float64))
+            if n and ww.sum(dtype=np.float64) else 0.0,
+            float((y * ww).sum(dtype=np.float64) / ww.sum(dtype=np.float64))
+            if n and ww.sum(dtype=np.float64) else 0.0,
+            float((z * ww).sum(dtype=np.float64) / ww.sum(dtype=np.float64))
+            if n and ww.sum(dtype=np.float64) else 0.0,
         ],
         "mean_gamma": float(gamma.sum(dtype=np.float64) / n) if n else 0.0,
         "max_gamma": float(gamma.max()) if n else 0.0,

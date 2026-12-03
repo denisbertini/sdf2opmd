@@ -231,8 +231,16 @@ def main():
             if pos is None:
                 print(f"  note: species '{sp}' has no positions, skipped")
                 continue
-            mom = [var(v) for v in ("px", "py", "pz")] \
-                if {"px", "py", "pz"} <= set(vs) else None
+            if {"px", "py", "pz"} <= set(vs):
+                mom = [var(v) for v in ("px", "py", "pz")]
+                if not max(float(np.abs(m).max()) for m in mom):
+                    print(f"  WARNING: species '{sp}' momentum stored but "
+                          f"ALL ZERO (deck/output pathology, not conversion)",
+                          flush=True)
+            else:
+                mom = None
+                print(f"  note: species '{sp}' has NO px/py/pz ids: gamma "
+                      f"falls back to 1 on both sides", flush=True)
             entry["species"][sp] = particle_stats(
                 pos, mom, var("w"),
                 var("id") if "id" in vs else None)

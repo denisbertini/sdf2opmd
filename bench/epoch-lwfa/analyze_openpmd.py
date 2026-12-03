@@ -188,6 +188,8 @@ def main():
                 needed += mom
             else:
                 mom = []
+                print(f"  note: species '{sp}' has NO momentum record: "
+                      f"gamma falls back to 1 on both sides", flush=True)
             needed.append(("weighting", scalar))
             arrays = [load_array(e[r][c]) for r, c in needed]
             ids = None
