@@ -12,7 +12,8 @@
 # pairs, default matrix:
 #
 #   leg a  world:default  one MPI world over the allocation, MDT placement
-#   leg b  shard:default  one local mpirun per node, MDT placement
+#   leg b  shard:default  one srun step (own MPI world) per node, disjoint
+#                        file slices, MDT placement
 #                          -> a/b isolates the LAUNCH MECHANISM
 #   leg c  world:stripe   one MPI world, 16-stripe output directory
 #                          -> a/c isolates the OUTPUT LAYOUT
@@ -35,7 +36,8 @@
 #          `apptainer exec $CONT sdf2opmd`; the MPI world bootstraps through
 #          the PMI/PMIx Slurm hands down. Only mode that spreads ONE fat dump
 #          over several nodes.
-#   shard  srun starts one task per node, which runs a purely local `mpirun`
+#   shard  concurrent per-node srun job steps (disjoint nodes), each an
+#          independent world over its own file slice
 #          over that node's file subset. No PMI/PMIx dependency at all.
 #          Granularity is one file.
 #   local  no Slurm (workstation rehearsal; legs run sequentially in-process)
@@ -224,19 +226,42 @@ run_leg() {
         sayrun "${SRUN[@]}" --ntasks="$NT" --ntasks-per-node="$PPT" --label \
             "${to[@]}" "${wrap[@]}" "$BIN" "${conv[@]}" --files "$list" || rc=1 ;;
     shard)
-        sayrun "${SRUN[@]}" --ntasks="$NODES" --ntasks-per-node=1 --label \
-            env A="$A" DATA="$DATA" OUT="$out" LIST="$list" PPT="$PPT" \
-            CONT="${CONT:-}" NAME="$NAME" EXTRA="$EXTRA" ENGINE_JSON="$ENGINE_JSON" \
-            bash -c '
-                cd "$A" || exit 1
-                echo "shard $SLURM_NODEID ($(hostname))"
-                set -- -p "$DATA" -o "$OUT" --name "$NAME" $EXTRA
-                [[ -n $ENGINE_JSON ]] && set -- "$@" --engine "$ENGINE_JSON"
-                if [[ -n $CONT ]]; then
-                    apptainer exec "$CONT" mpirun -np "$PPT" "$A/build/sdf2opmd" "$@" --files "$LIST"
-                else
-                    mpirun -np "$PPT" "$A/build/sdf2opmd" "$@" --files "$LIST"
-                fi' || rc=1 ;;
+        # One INDEPENDENT MPI world per node, each on a disjoint file
+        # slice, launched as concurrent per-node srun steps (same pmix
+        # mechanism the world leg uses; steps use disjoint nodes, which
+        # Slurm admits concurrently). Nested `mpirun` inside the batch is
+        # NOT usable here: the container's PRTE follows SLURM_JOB_NODELIST
+        # and spawns daemons across nodes, whose rendezvous then fails
+        # ("daemon failed to report back", exit 255) - and a per-node
+        # nested world would all be handed the same full file list,
+        # quadrupling the work anyway.
+        local -a nodelist=()
+        [[ -n ${SLURM_JOB_NODELIST:-} ]] &&
+            mapfile -t nodelist < <(scontrol show hostnames "$SLURM_JOB_NODELIST")
+        if (( ${#nodelist[@]} == 0 )); then
+            echo "shard leg: no SLURM_JOB_NODELIST, single step over full slice" >&2
+            sayrun "${SRUN[@]}" --ntasks="$PPT" --ntasks-per-node="$PPT" --label \
+                "${wrap[@]}" "$BIN" "${conv[@]}" --files "$list" || rc=1
+        else
+            local -a step_pids=() ovl=()
+            [[ ${OVERLAP:-0} == 1 ]] && ovl=(--overlap)  # if the cluster's
+            # step checker serializes even disjoint-node steps, add
+            # --export=ALL,OVERLAP=1 to permit concurrency explicitly
+            for ((i = 0; i < ${#nodelist[@]}; i++)); do
+                local -a nslice=()
+                for ((j = i; j < ${#slice[@]}; j += ${#nodelist[@]})); do
+                    nslice+=("${slice[j]}")
+                done
+                local nlist
+                nlist=$(printf '%s:' "${nslice[@]}"); nlist=${nlist%:}
+                sayrun "${SRUN[@]}" --label --job-name="shard$i" "${ovl[@]}" \
+                    --nodelist="${nodelist[i]}" --nodes=1 \
+                    --ntasks="$PPT" --ntasks-per-node="$PPT" \
+                    "${wrap[@]}" "$BIN" "${conv[@]}" --files "$nlist" &
+                step_pids+=($!)
+            done
+            for pid in "${step_pids[@]}"; do wait "$pid" || rc=1; done
+        fi ;;
     local)
         sayrun "$BIN" "${conv[@]}" --files "$list" || rc=1 ;;
     *) echo "unknown launch '$launch' in leg '$spec'" >&2; return 2 ;;
