@@ -13,7 +13,7 @@ output matches the input.
 > **📖 Full documentation (install, step-by-step conversion, units, tests,
 > cluster guide): <https://denisbertini.github.io/sdf2opmd-docs/>**
 
-## 60 seconds
+## Get started
 
 ```sh
 git clone --recursive https://github.com/denisbertini/sdf2opmd && cd sdf2opmd
