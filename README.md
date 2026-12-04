@@ -35,5 +35,9 @@ px = it.particles["electron"]["momentum"]["x"]   # u = p/(m_e c), see docs
 
 Docs source (the site above): <https://github.com/denisbertini/sdf2opmd-docs>.
 
+## License
+
+GPL-3.0-only — see [LICENSE](LICENSE). Copyright (c) 2026 Denis Bertini.
+
 [EPOCH]: https://github.com/epochpic/epoch
 [openPMD]: https://www.openpmd.org
