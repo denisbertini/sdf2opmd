@@ -33,26 +33,6 @@ Ex = it.meshes["E"]["x"]
 px = it.particles["electron"]["momentum"]["x"]   # u = p/(m_e c), see docs
 ```
 
-## Tested, not trusted
-
-| test | result on a real 100-dump run (350 GB) |
-|---|---|
-| every number vs the SDF originals (rtol 0) | 100 / 100 files pass |
-| physics from both sides (rtol 1e-12) | 100 / 100 iterations pass |
-| speed | 1058 MB/s sharded · 426 MB/s simple · 267 MB/s with forced Lustre striping (striping hurts) |
-
-The full campaign report (commands, jobs, lessons): [REPORT.md](REPORT.md).
-
-## What is in this repository
-
-```
-src/                 the converter (SDF reader, mapping, writer, CLI)
-tests/               build test: convert + read back, exact compare
-scripts/             dependency builder, fixtures, cluster job examples
-pipeline/            job wrappers used for the campaign
-bench/epoch-lwfa/    the two test programs + the real-data test deck
-```
-
 Docs source (the site above): <https://github.com/denisbertini/sdf2opmd-docs>.
 
 [EPOCH]: https://github.com/epochpic/epoch
