@@ -57,6 +57,11 @@ Cli::parse(int argc, char * * argv)
             cxxopts::value<std::string>())
         ("engine", "adios2 engine JSON config fragment (advanced)",
             cxxopts::value<std::string>(cli.engine))
+        ("compress", "lossless Blosc compression of the BP5 data: "
+                     "cname[:level] with cname one of blosclz, lz4, lz4hc, "
+                     "zlib, zstd and level 0-9 (default 5); requires an "
+                     "ADIOS2 build with Blosc2 support",
+            cxxopts::value<std::string>(cli.compress))
         ("author", "openPMD author attribute",
             cxxopts::value<std::string>(cli.author))
         ("machine", "openPMD machine attribute",
@@ -79,6 +84,29 @@ Cli::parse(int argc, char * * argv)
     cli.quiet = result.count("quiet") > 0;
     if (cli.shards < 1)
         throw std::runtime_error("--shards must be >= 1");
+
+    if (!cli.compress.empty())
+    {
+        static std::vector<std::string> const names = {
+            "blosclz", "lz4", "lz4hc", "zlib", "zstd"};
+        std::string cname = cli.compress;
+        std::string level;
+        auto const colon = cname.find(':');
+        if (colon != std::string::npos)
+        {
+            level = cname.substr(colon + 1);
+            cname.erase(colon);
+        }
+        if (std::find(names.begin(), names.end(), cname) == names.end())
+            throw std::runtime_error("--compress: unknown blosc sub-compressor '"
+                + cname + "' (use blosclz, lz4, lz4hc, zlib or zstd)");
+        if (!level.empty() && (level.size() != 1 || level[0] < '0' || level[0] > '9'))
+            throw std::runtime_error("--compress: level must be a single digit 0-9");
+        if (!cli.engine.empty())
+            throw std::runtime_error(
+                "--compress and --engine are mutually exclusive (fold the "
+                "compression into the --engine JSON instead)");
+    }
 
     if (result.count("fields"))
         cli.fields = splitList(result["fields"].as<std::string>());

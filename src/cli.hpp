@@ -20,6 +20,9 @@ struct Cli
     std::string author = "sdf2opmd";
     std::string machine = "";
     std::string engine;         // raw adios2 JSON config fragment (optional)
+    std::string compress;       // blosc sub-compressor for BP5 output,
+                                // "cname" or "cname:level" (blosclz, lz4,
+                                // lz4hc, zlib, zstd; level 0-9) - empty = off
     bool info = false;          // print SDF block table, don't convert
     bool quiet = false;
     int shards = 1;             // split ranks into K isolated sub-worlds,

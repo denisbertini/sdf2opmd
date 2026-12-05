@@ -249,8 +249,32 @@ makeSeries(Cli const & cli, MPI_Comm comm)
     MPI_Barrier(comm);
 
     std::string path = (out / cli.name).string();
-    std::string const config =
+    std::string config =
         cli.engine.empty() ? std::string("{}") : cli.engine;
+    if (!cli.compress.empty())
+    {
+        // cname[:level] -> one Blosc operator on every BP5 variable, via the
+        // openPMD backend's adios2/dataset/operators config. Lossless: the
+        // rtol-0 gate must still pass byte for byte. If the ADIOS2 build
+        // lacks Blosc2, openPMD prints a warning and writes uncompressed -
+        // the printed line and the output size expose the difference.
+        std::string cname = cli.compress;
+        std::string level = "5";
+        auto const colon = cname.find(':');
+        if (colon != std::string::npos)
+        {
+            level = cname.substr(colon + 1);
+            cname.erase(colon);
+        }
+        config = R"({"adios2":{"dataset":{"operators":[{"type":"blosc","parameters":{)"
+                 R"("cname":")" + cname
+                 + R"(","clevel":")" + level
+                 + R"(","doshuffle":"BLOSC_SHUFFLE"}}]}}})";
+        if (rank == 0)
+            std::printf("== compress: blosc cname=%s clevel=%s "
+                        "doshuffle=BLOSC_SHUFFLE (lossless)\n",
+                cname.c_str(), level.c_str());
+    }
 
     Series series(path, Access::CREATE, comm, config);
     series.setIterationEncoding(IterationEncoding::fileBased);
