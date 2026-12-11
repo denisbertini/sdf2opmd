@@ -24,6 +24,8 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Install stock openPMD-api + ADIOS2 + MPI (conda-forge)
         uses: mamba-org/setup-micromamba@v2
