@@ -16,6 +16,10 @@ env:
   OMPI_ALLOW_RUN_AS_ROOT_CONFIRM: 1
   # 2-core runners: e2e asks for 3 ranks
   MPIRUN_EXTRA: --oversubscribe
+  # Azure runners expose a "mana" IB-like device that conda's UCX cannot
+  # open; the classic ob1 PML sidesteps UCX completely.
+  OMPI_MCA_pml: ob1
+  OMPI_MCA_btl: self,sm,tcp
 
 jobs:
   build-and-e2e:
