@@ -27,6 +27,13 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Tag SDF_C checkout (git describe needs an annotated tag)
+        # Shallow submodule clones have no tags, and SDF_C's CommitInfo.cmake
+        # fallback forgets to strip a trailing newline from `git describe
+        # --always`, producing a malformed commit_info.h. Tagging makes the
+        # primary describe path succeed instead.
+        run: git -C extern/sdf tag -a -f -m "ci" ci-describe HEAD
+
       - name: Install stock openPMD-api + ADIOS2 + MPI (conda-forge)
         uses: mamba-org/setup-micromamba@v2
         with:
