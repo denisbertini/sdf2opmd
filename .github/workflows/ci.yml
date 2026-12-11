@@ -14,7 +14,8 @@ on:
 env:
   OMPI_ALLOW_RUN_AS_ROOT: 1
   OMPI_ALLOW_RUN_AS_ROOT_CONFIRM: 1
-  OMPI_MCA_rmaps_base_oversubscribe: 1
+  # 2-core runners: e2e asks for 3 ranks
+  MPIRUN_EXTRA: --oversubscribe
 
 jobs:
   build-and-e2e:
@@ -50,6 +51,8 @@ jobs:
 
       - name: End-to-end gate (fixtures -> convert 1/2/3 ranks -> readback)
         shell: bash -el {0}
+        env:
+          MPIRUN_EXTRA: --oversubscribe
         run: tests/run_e2e.sh "$PWD/build/sdf2opmd" "$PWD/build/readback" "$PWD"
 
       # CI logs are not anonymously readable; on failure, re-run the chain
