@@ -1,5 +1,7 @@
 # sdf2opmd
 
+[![docs](https://img.shields.io/badge/docs-sdf2opmd--docs-blue)](https://denisbertini.github.io/sdf2opmd-docs/)
+
 **sdf2opmd converts [EPOCH](https://github.com/epochpic/epoch) output files
 (`.sdf`) into the standard [openPMD](https://www.openpmd.org) format
 (ADIOS2 BP5).** After that, any openPMD tool can read your runs:
