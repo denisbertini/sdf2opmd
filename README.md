@@ -1,6 +1,6 @@
 # sdf2opmd
 
-[![docs](https://img.shields.io/badge/docs-sdf2opmd--docs-blue)](https://denisbertini.github.io/sdf2opmd-docs/)
+[![docs](https://img.shields.io/badge/docs-sdf2opmd--docs-blue)](https://denisbertini.github.io/sdf2opmd-docs/) [![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue.svg)](LICENSE)
 
 **sdf2opmd converts [EPOCH](https://github.com/epochpic/epoch) output files
 (`.sdf`) into the standard [openPMD](https://www.openpmd.org) format
