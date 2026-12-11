@@ -5,3 +5,4 @@ deps/
 *.h5
 CMakeUserPresets.json
 __pycache__/
+bci/

@@ -1,0 +1,15 @@
+# Stock conda-forge stack for CI: openPMD-api (openmpi flavor) + ADIOS2 +
+# MPI + HDF5 + build tools. Used by .github/workflows/ci.yml.
+name: s2o
+channels:
+  - conda-forge
+dependencies:
+  - python
+  - openmpi
+  - openpmd-api 0.17.* mpi_openmpi_*
+  - hdf5
+  - cmake
+  - ninja
+  - make
+  - cxx-compiler
+  - numpy

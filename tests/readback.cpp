@@ -79,7 +79,9 @@ validate3d(openPMD::Series & series, openPMD::Iteration & it, uint64_t step)
         ex.getAttribute("gridGlobalOffset").get<std::vector<double>>();
     checkV(spacing, {0.1, 0.2, 0.3}, "gridSpacing");
     checkV(offset, {0.0, 1.0, -2.0}, "gridGlobalOffset");
-    check(ex.containsAttribute("sdf_axis_x"), "axis array attribute");
+    // audit attributes carry the exact source axis labels (uppercase in
+    // the 3D fixture), by design: sdf_* is a verbatim record of the SDF
+    check(ex.containsAttribute("sdf_axis_X"), "axis array attribute");
 
     auto const xPos =
         ex.getAttribute("position").get<std::vector<double>>();
@@ -91,9 +93,19 @@ validate3d(openPMD::Series & series, openPMD::Iteration & it, uint64_t step)
     checkV(yPos, {0.0, 0.5, 0.0}, "ey grid position from stagger");
     checkV(bPos, {0.0, 0.0, 0.5}, "bz grid position from stagger");
 
-    auto & el = it.particles["el"];
+    // species are renamed to the openPMD standard full names (el ->
+    // electron), keeping the SDF symbol as an attribute
+    auto & el = it.particles["electron"];
     auto const np = el["position"]["x"].getExtent()[0];
     check(np == 103, "particle count");
+    // the fixture's point-selection subset must arrive as its own record
+    check(it.particles.contains("subset_testparticle_electron"),
+          "particle subset record");
+    if (it.particles.contains("subset_testparticle_electron"))
+        check(it.particles["subset_testparticle_electron"]["position"]["x"]
+                      .getExtent()[0]
+                  == 17,
+              "subset particle count");
     auto const px = el["position"]["x"].loadChunk<double>({0}, {np});
     auto const py = el["position"]["y"].loadChunk<double>({0}, {np});
     auto const pz = el["position"]["z"].loadChunk<double>({0}, {np});
