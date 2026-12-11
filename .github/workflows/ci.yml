@@ -61,20 +61,20 @@ jobs:
           } > full.log 2>&1 || true
           tail -c 50000 full.log > log.txt
           RUN_ID="$RUN_ID" python3 - <<'PY'
-import json, os, urllib.request
-body = open("log.txt").read()
-data = json.dumps({
-    "title": "CI failure log (run {})".format(os.environ["RUN_ID"]),
-    "body": "Automatic issue from the failing CI run; safe to "
-            "close.\n\n```\n" + body + "\n```",
-    "labels": ["bug"],
-}).encode()
-url = "https://api.github.com/repos/{}/issues".format(
-    os.environ["GITHUB_REPOSITORY"])
-req = urllib.request.Request(url, data=data, headers={
-    "Authorization": "Bearer " + os.environ["GH_TOKEN"],
-    "Accept": "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28"})
-r = urllib.request.urlopen(req)
-print("published", r.status, json.load(r)["html_url"])
-PY
+          import json, os, urllib.request
+          body = open("log.txt").read()
+          data = json.dumps({
+              "title": "CI failure log (run {})".format(os.environ["RUN_ID"]),
+              "body": "Automatic issue from the failing CI run; safe to "
+                      "close.\n\n```\n" + body + "\n```",
+              "labels": ["bug"],
+          }).encode()
+          url = "https://api.github.com/repos/{}/issues".format(
+              os.environ["GITHUB_REPOSITORY"])
+          req = urllib.request.Request(url, data=data, headers={
+              "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28"})
+          r = urllib.request.urlopen(req)
+          print("published", r.status, json.load(r)["html_url"])
+          PY
