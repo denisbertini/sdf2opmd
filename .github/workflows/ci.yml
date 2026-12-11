@@ -32,7 +32,7 @@ jobs:
         # fallback forgets to strip a trailing newline from `git describe
         # --always`, producing a malformed commit_info.h. Tagging makes the
         # primary describe path succeed instead.
-        run: git -C extern/sdf tag -a -f -m "ci" ci-describe HEAD
+        run: git -C extern/sdf -c user.name=ci -c user.email=ci@localhost tag -a -f -m ci ci-describe HEAD
 
       - name: Install stock openPMD-api + ADIOS2 + MPI (conda-forge)
         uses: mamba-org/setup-micromamba@v2
